@@ -4,6 +4,7 @@ module.exports = async ({evaluate, until, fixture, command, checks = [], layouts
   const run = source => evaluate(`(async()=>{${source}})()`);
   await evaluate(`window.initialRead={bodyLost:false,expired:false,stale:false,opens:0,replies:[],samples:0,gaps:0};
     window.normalFetch=window.fetch;
+    let closedLease;
     window.fetch=async(url,options)=>{
       if(url!=='/api/detail')return normalFetch(url,options);
       const request=JSON.parse(options.body), trace=initialRead;
@@ -17,6 +18,7 @@ module.exports = async ({evaluate, until, fixture, command, checks = [], layouts
       }
       if(request.action==='begin' && !trace.expired){
         trace.expired=true;
+        closedLease=request.token;
         await normalFetch(url,{...options,body:JSON.stringify({action:'close',token:request.token})});
       }
       if(request.action==='chunk' && !trace.stale){
@@ -24,7 +26,8 @@ module.exports = async ({evaluate, until, fixture, command, checks = [], layouts
         options={...options,body:JSON.stringify({...request,revision:'obsolete'})};
       }
       const reply=await normalFetch(url,options);
-      if(!reply.ok)trace.replies.push([reply.status,(await reply.clone().json()).error]);
+      if(!reply.ok)trace.replies.push([request.action,request.token===closedLease,
+        reply.status,(await reply.clone().json()).error]);
       return reply;
     };
     window.initialDOM=new MutationObserver(()=>{
@@ -44,7 +47,12 @@ module.exports = async ({evaluate, until, fixture, command, checks = [], layouts
   })()`);
   assert.ok(history.top > 0 && Math.abs(history.remaining) <= 1, 'after the recovered progressive read, newest prompts are visible');
   const trace=await evaluate('initialDOM.disconnect();window.fetch=normalFetch;initialRead');
-  assert.deepEqual(trace.replies,[[410,'detail_expired'],[409,'detail_read_stale']]);
+  // A concurrent export-status read may also observe the deliberately closed lease.
+  // It does not belong to the history read; any other export error is unexpected.
+  const exportErrors=trace.replies.filter(([action])=>action==='export-status');
+  if(exportErrors.length)assert.deepEqual(exportErrors,[['export-status',true,410,'detail_expired']]);
+  assert.deepEqual(trace.replies.filter(([action])=>action!=='export-status'),
+    [['begin',true,410,'detail_expired'],['chunk',false,409,'detail_read_stale']]);
   assert.equal(trace.opens,2,'only the expired lease needs reopening');
   assert.ok(trace.bodyLost && trace.samples>0); assert.equal(trace.gaps,0);
   checks.push('cold prompt history survives a dropped body, expired lease and stale chunk without losing its visible loader or requesting a click');
