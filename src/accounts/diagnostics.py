@@ -10,6 +10,7 @@ _OBSERVATION_FIELDS = frozenset({
     "remaining", "remaining_fraction", "numeric_quota_usable", "parser_reason",
     "parser_status", "http_status", "entitlement_http_status", "limit_reached",
     "internal_http_status", "primary_has_quota", "fallback_has_quota",
+    "entitlement_quota_present", "entitlement_finite_limit", "fallback_explicit_unlimited", "unlimited_corroborated",
     "auth_status", "backend_status", "account_kind",
     "credential_discovered", "credential_category", "credential_active", "credential_qualifying",
     "request_attempted", "mapping_matched", "malformed_fields", "ignored_rows",

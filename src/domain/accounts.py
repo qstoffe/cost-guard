@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Mapping
+from typing import Literal, Mapping
 
 from .models import AccountUsageStatus
 
@@ -96,6 +96,13 @@ class AccountSnapshot:
     # Adapter-owned capacity class, independent of remaining/availability.
     capacity_kind: str = "usage_limit"  # credit, usage_limit
     primary_quota_label: str | None = None  # Stable adapter-declared slot, including an absent window.
+    quota_verification: Literal["retrying", "unverified"] | None = None
+    # In-process continuity proof; never exported or persisted.
+    quota_verification_generation: object | None = field(default=None, repr=False)
+
+    @property
+    def quota_last_known(self) -> bool:
+        return self.availability == "stale" and self.quota_verification_generation is not None
 
     @property
     def key(self) -> tuple[str, str, str]:

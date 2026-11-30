@@ -423,8 +423,8 @@ const ReportView = (() => {
       return accountDestinations.get('claude-code');
     return accountDestinations.get(obs.provider_id);
   }
-  function accountHeading(observation, level = 'h4') {
-    const heading = element(level); let label, name, linked;
+  function accountHeading(observation, level = 'h4', {quotaVerification = false} = {}) {
+    const heading = element(level); let label, name, linked, quotaWarning;
     bind(heading, () => {
       const obs = observation(), href = accountDestination(obs);
       if (!label || linked !== Boolean(href)) {
@@ -445,6 +445,20 @@ const ReportView = (() => {
       if (linked) {
         label.href = href;
         label.setAttribute('aria-label', `${obs.label} — provider usage or settings (opens in a new tab)`);
+      }
+      if (quotaVerification && obs.quota_verification === 'unverified') {
+        if (!quotaWarning) {
+          quotaWarning = element('span', '⚠', 'account-quota-warning');
+          quotaWarning.setAttribute('role', 'img');
+          quotaWarning.setAttribute('aria-label', 'Quota verification warning');
+        }
+        ContextHelp.value(quotaWarning, obs.availability === 'stale'
+          ? 'Could not verify the current quota. Showing the last known quota while retrying.'
+          : 'Could not verify the current quota. Current quota is unavailable while retrying.');
+        if (quotaWarning.parentNode !== heading) heading.append(quotaWarning);
+      } else if (quotaWarning) {
+        ContextHelp.clearValue(quotaWarning);
+        quotaWarning.remove();
       }
     });
     return heading;

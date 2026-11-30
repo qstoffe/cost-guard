@@ -11,6 +11,7 @@ import unittest
 from development.tests.fixtures.account_workers import ControlledQuota, Provider, wait_for
 from development.tests.fixtures.session_snapshots import make_snapshot
 from development.tests.fixtures.watch_runtime import MutableSource, make_service
+from src.accounts.github_copilot import ENTITLEMENT_URL, GitHubCopilotAccountProvider, JsonResponse
 from src.accounts.refresh_loop import AccountRefreshLoop
 from src.accounts.refresh_policy import ProviderRefresh
 from src.watch.account_refresh import WatchAccountRefresh
@@ -137,6 +138,46 @@ class AccountFreshnessTests(unittest.TestCase):
         self.assertEqual("success", loop.engine.refresh[0].outcome)
         self.assertLessEqual(loop.engine.refresh[0].due, 220)
         self.assertGreater(loop.engine.refresh[0].due, 191)
+
+    def test_copilot_conflicting_fallback_retries_without_renewing_verified_quota(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        auth = Path(tmp.name) / "auth.json"
+        auth.write_text(json.dumps({"github-copilot": {"type": "oauth", "refresh": "fixture"}}))
+        premium = {"total": 30000, "creditsUsed": 6000}
+        primary = {"copilot_plan": "business", "quotas": {"premiumInteractionsQuota": premium}}
+        fallback = {"copilot_plan": "business", "quota_snapshots": {"premium_interactions": {"unlimited": True}}}
+        provider = GitHubCopilotAccountProvider(auth_json_path=str(auth), now_ms=lambda: 100000 + int(self.clock[0]*1000),
+            json_get=lambda url, *_: JsonResponse(True, 200, primary if url == ENTITLEMENT_URL else fallback))
+        loop = self.loop((provider,))
+        watch = WatchAccountRefresh(MailboxWork(loop), clock_ms=loop.wall_ms, monotonic=lambda: self.clock[0])
+
+        def observe(at):
+            self.clock[0] = at
+            loop.tick()
+            wait_for(lambda: (loop.tick(), not loop.pending)[1])
+            self.assertTrue(watch.refresh(now_ms=loop.wall_ms()))
+            account, = watch.snapshots
+            return account
+
+        first = observe(0)
+        self.assertEqual((30000, 6000), (first.quotas[0].limit, first.quotas[0].used))
+        del premium["creditsUsed"]
+        for second, state in ((30, "retrying"), (35, "retrying"), (45, "unverified")):
+            retained = observe(second)
+            self.assertEqual(("stale", state, 100000),
+                             (retained.availability, retained.quota_verification, retained.fetched_at_ms))
+            self.assertEqual(first.quotas, retained.quotas)
+            self.assertEqual(100000, watch.seen_ms[first.key])
+        self.clock[0] = 301  # No new response: the *original* observation has expired.
+        watch.refresh(now_ms=loop.wall_ms())
+        expired, = watch.snapshots
+        self.assertEqual(("unavailable", "unverified", ()), (expired.availability, expired.quota_verification, expired.quotas))
+        premium.update(total=40000, creditsUsed=12000)
+        recovered = observe(302)
+        self.assertEqual(("available", None, 40000, 28000),
+                         (recovered.availability, recovered.quota_verification, recovered.quotas[0].limit,
+                          recovered.quotas[0].remaining))
 
     def test_durable_errors_never_use_fast_retry_schedule(self):
         provider = ControlledQuota(self.clock)

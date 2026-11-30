@@ -93,10 +93,13 @@ const MiniWatch = (() => {
       const accounts = view.accounts?.accounts.map(item => {
         const obs = item.observation, key = JSON.stringify([obs.provider_id, obs.id]);
         if (!this.clocks.has('quota:' + key)) this.clocks.set('quota:' + key, {token: null, at: this.started});
-        const usable = !view.quota_stale && ['available', 'partial'].includes(obs.availability);
+        // Copilot's published snapshot already carries applicable last-known
+        // values, or deliberately clears them at expiry or credential change.
+        const projectedQuota = obs.provider_id === 'github-copilot';
+        const usable = (projectedQuota || !view.quota_stale) && ['available', 'partial'].includes(obs.availability);
         if (usable) this.observed('quota:' + key, obs.observed_at_ms, now);
         const old = oldAccounts.get(key);
-        return usable || item.primary.restricted || item.primary.exhausted || !old ? item :
+        return projectedQuota || usable || item.primary.restricted || item.primary.exhausted || !old ? item :
           {...old, observation: {...obs, observed_at_ms: old.observation.observed_at_ms}};
       });
       const activeKeys = new Set((view.accounts?.accounts || previous?.accounts?.accounts || []).map(item =>

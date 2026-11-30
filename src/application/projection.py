@@ -134,11 +134,12 @@ def block(value, *, source_complete=True, details=False):
     ))
 
 
-def quota_record(quota, cost=None, *, pace=None, provider_id="", availability="available", estimated=False, note=""):
+def quota_record(quota, cost=None, *, pace=None, provider_id="", availability="available", estimated=False,
+                 note="", last_known=False):
     base = fields(quota, """label period used limit remaining remaining_fraction unit reset_at_ms
         duration_seconds status unlimited remaining_money limit_money origin model_id scope window_active reference_ccost_capacity""")
     return ObjectValue(base.fields + (("native_pace", fields(pace, "unit per_day days workdays per_workday") if pace else None),
-        ("availability", availability), ("period_ccost", record(
+        ("availability", availability), ("last_known", last_known), ("period_ccost", record(
         cost=comparison(cost), provider_id=provider_id, estimated=estimated, note=note))))
 
 
@@ -147,7 +148,7 @@ def account(value):
     def projected(quota):
         period = next((period for period in value.quota_periods if period.quota is quota), None)
         return quota_record(quota, period.cost if period else None, pace=period.pace if period else None,
-            provider_id=native.ref.provider_id, availability=native.availability,
+            provider_id=native.ref.provider_id, availability=native.availability, last_known=native.quota_last_known,
             estimated=quota.label in value.ccost_estimated_scopes,
             note=next((note for note in value.ccost_notes if note.startswith(f"CCost {quota.label}:")), ""))
     # No AccountRef.source_account/source_instance, observations, raw reason/warnings.
@@ -157,6 +158,7 @@ def account(value):
         observed_at_ms=native.fetched_at_ms, status=native.status, availability=native.availability,
         has_warning=bool(native.warnings), has_error=native.availability in {"error", "unavailable"},
         error_code=account_error(native),
+        quota_verification=native.quota_verification,
         usage_attribution_complete=native.usage_attribution_complete, capacity_kind=native.capacity_kind,
         quotas=tuple(projected(quota) for quota in native.quotas),
         billing=tuple(fields(item, "label amount currency period kind status") for item in native.billing),

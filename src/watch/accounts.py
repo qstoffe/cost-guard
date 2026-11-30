@@ -16,7 +16,9 @@ def age_accounts(snapshots: Sequence[AccountSnapshot], seen: Mapping[AccountKey,
     result = []
     for item in snapshots:
         age = max(0, now_ms - seen.get(item.key, now_ms))
-        if (item.quotas or item.billing) and age > MAX_STALE_MS:
+        period_ended = (item.quota_verification_generation is not None and item.availability == "stale"
+                        and any(quota.reset_at_ms is not None and quota.reset_at_ms <= now_ms for quota in item.quotas))
+        if (item.quotas or item.billing) and (age > MAX_STALE_MS or period_ended):
             item = replace(item, quotas=(), billing=(), availability="unavailable",
                            reason="Last known capacity expired; refresh unavailable")
         elif (item.quotas or item.billing) and age > FRESH_MS and item.availability in {"available", "partial"}:
@@ -53,6 +55,28 @@ def recovery_account_keys(
     return tuple(pending)
 
 
+def _retain_verified_quota(prior: AccountSnapshot, current: AccountSnapshot, now_ms: int) -> AccountSnapshot:
+    """Keep only applicable quota values, with current verification and restriction status."""
+    if (prior.quota_verification_generation != current.quota_verification_generation
+            or prior.availability not in {"available", "partial", "stale"}
+            or not (prior.quotas or prior.billing)
+            or (prior.plan and current.plan and prior.plan != current.plan)):
+        return current
+    new_reset = next((quota.reset_at_ms for quota in current.quotas if quota.reset_at_ms is not None), None)
+    for quota in prior.quotas:
+        if quota.reset_at_ms is not None and (quota.reset_at_ms <= now_ms
+                                              or (new_reset is not None and new_reset != quota.reset_at_ms)):
+            return current
+        if quota.reset_at_ms is None and new_reset is not None:
+            return current  # A newly identified period cannot verify the older figures.
+    status_known = current.status is not AccountUsageStatus.UNKNOWN
+    return replace(current, fetched_at_ms=prior.fetched_at_ms, plan=current.plan or prior.plan,
+                   quotas=tuple(replace(quota, status=current.status) if status_known else quota for quota in prior.quotas),
+                   billing=prior.billing, availability="stale",
+                   status=current.status if status_known else prior.status,
+                   warnings=current.warnings if status_known else prior.warnings)
+
+
 def reconcile_accounts(
     previous: Sequence[AccountSnapshot], fresh: Sequence[AccountSnapshot],
     seen: Mapping[AccountKey, int], *, now_ms: int, recovering: bool = False, update_seen: bool = True,
@@ -86,7 +110,11 @@ def reconcile_accounts(
             result.append(current)
             continue
         if current is None or current.availability == "error":
-            if retain and prior and (prior.quotas or prior.billing):
+            managed = current is not None and (current.quota_verification_generation is not None
+                                               or (prior and prior.quota_verification_generation is not None))
+            if managed:
+                result.append(_retain_verified_quota(prior, current, now_ms) if retain else current)
+            elif retain and prior and (prior.quotas or prior.billing):
                 result.append(replace(prior, availability="stale", reason="Transient quota refresh failed; last known capacity",
                                       observations={**prior.observations, "parser_status": "stale"}))
             elif current:

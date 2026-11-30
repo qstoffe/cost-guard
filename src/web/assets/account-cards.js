@@ -26,8 +26,11 @@ const AccountCards = (() => {
   function quotaTrack(value, current) {
     const quota = () => value().quota, view = () => ReportView.quotaView(quota(), value());
     const amount = monthly => !monthly && quota().unlimited ? 'Unlimited' :
-      current() && ReportView.capacityKnown(quota(), monthly) ? display(quota(), monthly ? 'monthly_capacity' : 'ccost_capacity') : '?';
+      (current() || quota().last_known) && ReportView.capacityKnown(quota(), monthly)
+        ? display(quota(), monthly ? 'monthly_capacity' : 'ccost_capacity') : '?';
     const help = monthly => {
+      if (quota().last_known && ReportView.capacityKnown(quota(), monthly))
+        return ReportView.quotaCapacityHelp(quota(), monthly);
       if (!current()) return '';
       if (quota().unlimited && !monthly) return '';
       if (ReportView.capacityKnown(quota(), monthly)) {
@@ -159,7 +162,10 @@ const AccountCards = (() => {
         this.levels.push({track, divider, details});
       });
       if (item().secondary.length) this.lower.append(secondary);
-      if (!this.heading) { this.heading = ReportView.accountHeading(() => item().observation); this.root.append(this.heading); }
+      if (!this.heading) {
+        this.heading = ReportView.accountHeading(() => item().observation, 'h4', {quotaVerification: true});
+        this.root.append(this.heading);
+      }
       // Track-shape redraws must not detach the focused heading link.
       for (const child of [...this.root.children]) if (child !== this.heading) child.remove();
       this.root.append(cost, ...track.nodes, primary);
@@ -167,6 +173,9 @@ const AccountCards = (() => {
     }
     update(value, stale) {
       const obs = value.observation;
+      // Copilot quota retention and expiry are already resolved by the published account.
+      const projectedQuota = obs.provider_id === 'github-copilot';
+      if (projectedQuota) stale = obs.availability === 'stale';
       if (obs.observed_at_ms != null && obs.observed_at_ms !== this.lastObserved)
         this.partialObservation = obs.availability === 'partial' && !stale;
       const usable = !stale && (obs.availability === 'available' || this.partialObservation);
@@ -174,7 +183,7 @@ const AccountCards = (() => {
       const quiet = (this.verified || [value.primary, ...value.secondary].some(q =>
         q.used_fraction != null || q.quota.unlimited)) && !this.partialObservation;
       const lines = warnings(value, quiet);
-      if (!usable && this.value && ![value.primary, ...value.secondary].some(q => q.restricted || q.exhausted)) {
+      if (!projectedQuota && !usable && this.value && ![value.primary, ...value.secondary].some(q => q.restricted || q.exhausted)) {
         // Retain native figures only: independently published accounting (including
         // midnight/unknown Today) must not freeze with a failed quota observation.
         const observed = q => ({...q, quota:{...q.quota, ccost_pace:null}});
@@ -328,6 +337,8 @@ const AccountCards = (() => {
           const quota = ReportView.quotaView(primary.quota, primary);
           const used = primary.quota.unlimited ? 'Unlimited' : quota.percent === '—' ? 'Usage unavailable' : quota.percent + ' ' + quota.mode;
           line.helpText = compactQuotaHelp(primary);
+          if (primary.quota.last_known)
+            line.helpText += '\nShowing the last known quota.';
           text(line.children[0].children[0], `${obs.label} · ${used} (${display(primary.quota, 'ccost_' + quota.mode)})${warning}`);
           ContextHelp.refresh(line);
           line.className = quota.exhausted && quota.mode === 'remaining' ? 'mini-exhausted' : primary.restricted ? 'mini-warning' : '';
