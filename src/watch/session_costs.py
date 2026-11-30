@@ -119,7 +119,9 @@ class SessionCosts:
         if self.catalog_signature is not None and now_ms >= self.catalog_due_ms:
             if self.submit(None, None, None, now_ms):
                 return
-        for key in sorted(visible, key=lambda key: (states[key].turn, key)):
+        # Display candidates can precede or outlive their current Watch cost state.
+        eligible = {key for key in visible if key in states}
+        for key in sorted(eligible, key=lambda key: (states[key].turn, key)):
             state = states[key]
             if state.evidence is None or not state.needs_work or now_ms < state.retry_at_ms:
                 continue

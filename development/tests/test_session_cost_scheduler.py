@@ -119,6 +119,31 @@ class SessionCostSchedulerTests(unittest.TestCase):
         self.assertEqual('newer', states[first].value.source_revision)
         self.assertEqual(0, states[first].value.valued_requests)
 
+    def test_removed_inflight_root_does_not_block_neighbor_or_verify_return_without_evidence(self):
+        removed = self.snapshot.root.session_id
+        neighbor = replace(make_root_snapshot(1, 3, month_start_ms=1000), complete=True)
+        healthy = neighbor.root.session_id
+        states = {removed: SessionCostState(), healthy: SessionCostState()}
+        visible = {removed, healthy}
+        states[removed].observe(self.snapshot)
+        states[healthy].observe(neighbor)
+        self.costs.tick(states, visible, 10000)
+        self.assertEqual(removed, self.costs.identity[0])
+
+        del states[removed]
+        self.complete_job(states, visible, 10001)
+        self.assertEqual(healthy, self.costs.identity[0])
+        states[removed] = SessionCostState()
+        self.complete_job(states, visible, 10002)
+        self.assertEqual(('observed', D('.0429')), (states[healthy].status, states[healthy].value.total.known_ccost))
+        self.assertEqual(('loading', None), (states[removed].status, states[removed].value))
+
+        returned = replace(make_root_snapshot(0, 1, month_start_ms=1000), complete=True, source_revision='returned')
+        states[removed].observe(returned)
+        self.costs.tick(states, visible, 10003)
+        self.complete_job(states, visible, 10004)
+        self.assertEqual(('observed', D('.0142')), (states[removed].status, states[removed].value.total.known_ccost))
+
     def test_real_failures_are_unavailable_until_validation_and_completeness_recovers(self):
         state = SessionCostState()
         state.observe(self.snapshot)

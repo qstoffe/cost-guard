@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from development.tests.fixtures.synthetic_month import SyntheticMonthSource, make_root_snapshot
 from development.tests.fixtures.catalog_previews import CatalogPreviewFixture
@@ -43,6 +44,28 @@ def observed_catalog(count, *, indexed=False):
 
 
 class MiniCatalogPreviewTests(unittest.TestCase):
+    def test_refresh_keeps_catalog_preview_without_readmitting_a_removed_watch_root(self):
+        source, catalog, _ = observed_catalog(1)
+        with tempfile.TemporaryDirectory() as directory:
+            config, selection, service, _ = make_service(directory, source, now_ms=NOW)
+            owner = WebWatchCoordinator(selection=selection, report_service=service, config=config,
+                service_factory=lambda now: make_service(directory, source, now_ms=now)[2], clock_ms=lambda: NOW)
+            try:
+                first = owner.catalog_frame(catalog, owner.acquire_cycle().projection)
+                self.assertEqual(["root-0000"], [item.session_id for item in first.earlier_previews])
+
+                # Watch observes removal before the independently published catalog catches up.
+                with patch.object(source, "list_sessions", return_value=()):
+                    owner.acquire_cycle()
+                    refreshed = owner.catalog_frame(catalog, owner.status_projection())
+
+                preview, = refreshed.earlier_previews
+                self.assertEqual(("root-0000", "unknown", "card_scope_unavailable", None),
+                    (preview.session_id, preview.hydration_state, preview.hydration_reason, preview.total_ccost))
+                self.assertEqual((), refreshed.earlier_cards)
+            finally:
+                owner.close()
+
     def test_browser_fixture_warms_only_today_slice_even_at_utc_midnight(self):
         midnight = int(datetime(2026, 11, 16, tzinfo=timezone.utc).timestamp() * 1000)
         for elapsed in (0, 13, 259, 260, 15 * 60_000, 12 * 3_600_000):
