@@ -321,13 +321,21 @@ def _combine_quota(entitlement: QuotaSnapshot, user: QuotaSnapshot) -> QuotaSnap
         or (primary and fallback and primary.reset_at_ms is not None and fallback.reset_at_ms is not None
             and primary.reset_at_ms != fallback.reset_at_ms)
     )
+    if not same_scope and (primary_usable or primary_limit is not None):
+        return entitlement
     # A finite monthly limit is evidence even if the provider omitted the usage.
-    # Never discard it in favor of a contradictory Unlimited fallback.
-    conflict = explicit_unlimited and not primary_usable and (primary_finite or not same_scope)
-    if primary_limit is not None and not explicit_unlimited and not (fallback and fallback.native_limit is not None):
+    # Do not combine partial entitlement and incompatible fallback figures.
+    fallback_limit = fallback.native_limit if fallback else None
+    competing_limits = primary_finite and (
+        explicit_unlimited or (fallback_limit is not None and reported_limit != fallback_limit)
+    )
+    conflict = not same_scope or (not primary_usable and competing_limits)
+    if primary_limit is not None and not explicit_unlimited and fallback_limit is None:
         data = entitlement
-    status = entitlement.usage_status if entitlement.usage_status is not AccountUsageStatus.UNKNOWN else user.usage_status
-    plan = entitlement.plan or user.plan
+    status = entitlement.usage_status
+    if status is AccountUsageStatus.UNKNOWN and same_scope:
+        status = user.usage_status
+    plan = entitlement.plan or (user.plan if same_scope else None)
     combined = replace(data, plan=plan, usage_status=status,
                    windows=tuple(replace(window, status=status) for window in data.windows),
                    billing_components=entitlement.billing_components or user.billing_components,
@@ -348,10 +356,18 @@ def _combine_quota(entitlement: QuotaSnapshot, user: QuotaSnapshot) -> QuotaSnap
                     })
     if not conflict:
         return combined
-    window = replace(fallback, unlimited=False, native_used=None, used_fraction=None, remaining_fraction=None)
-    return replace(combined, available=False, availability="error", windows=(replace(window, status=status),),
+    # Preserve only the primary scope when asking the retention layer to retry.
+    windows = tuple(replace(window, unlimited=False, native_limit=None, native_used=None,
+                            used_fraction=None, remaining_fraction=None, status=status)
+                    for window in entitlement.windows)
+    return replace(combined, available=False, availability="error", windows=windows,
                    billing_components=(), reason="GitHub Copilot quota could not be verified",
-                   observations={**combined.observations, "parser_reason": QUOTA_UNVERIFIED})
+                   observations={**entitlement.observations, **{
+                       key: combined.observations[key] for key in (
+                           "entitlement_http_status", "internal_http_status", "entitlement_finite_limit",
+                           "fallback_explicit_unlimited", UNLIMITED_CORROBORATED,
+                       )
+                   }, "parser_reason": QUOTA_UNVERIFIED})
 
 
 class GitHubCopilotAccountProvider:

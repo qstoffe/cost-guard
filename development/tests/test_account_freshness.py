@@ -9,9 +9,10 @@ import threading
 import unittest
 
 from development.tests.fixtures.account_workers import ControlledQuota, Provider, wait_for
+from development.tests.fixtures.account_loop import CopilotRefresh, MailboxWork
 from development.tests.fixtures.session_snapshots import make_snapshot
 from development.tests.fixtures.watch_runtime import MutableSource, make_service
-from src.accounts.github_copilot import ENTITLEMENT_URL, GitHubCopilotAccountProvider, JsonResponse
+from src.accounts.github_copilot import JsonResponse
 from src.accounts.refresh_loop import AccountRefreshLoop
 from src.accounts.refresh_policy import ProviderRefresh
 from src.watch.account_refresh import WatchAccountRefresh
@@ -19,18 +20,6 @@ from src.watch import WatchCoordinator
 from src.presentation import WatchRenderer
 from src.cache.account_refresh_state import STATE_FILE, persist_refresh_state, read_refresh_state
 from unittest.mock import patch
-
-
-class MailboxWork:
-    def __init__(self, loop):
-        self.loop = loop
-
-    def set_now_ms(self, now): self.now = now
-    def begin_account_refresh(self): pass  # The account clock is already running.
-    def poll_account_refresh(self): return self.loop.poll(self.now)
-    @property
-    def accounts_pending(self): return self.loop.pending
-    def close_accounts(self): self.loop.close()
 
 
 class ManualLoop(AccountRefreshLoop):
@@ -139,45 +128,81 @@ class AccountFreshnessTests(unittest.TestCase):
         self.assertLessEqual(loop.engine.refresh[0].due, 220)
         self.assertGreater(loop.engine.refresh[0].due, 191)
 
-    def test_copilot_conflicting_fallback_retries_without_renewing_verified_quota(self):
+    def copilot(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        auth = Path(tmp.name) / "auth.json"
-        auth.write_text(json.dumps({"github-copilot": {"type": "oauth", "refresh": "fixture"}}))
-        premium = {"total": 30000, "creditsUsed": 6000}
-        primary = {"copilot_plan": "business", "quotas": {"premiumInteractionsQuota": premium}}
-        fallback = {"copilot_plan": "business", "quota_snapshots": {"premium_interactions": {"unlimited": True}}}
-        provider = GitHubCopilotAccountProvider(auth_json_path=str(auth), now_ms=lambda: 100000 + int(self.clock[0]*1000),
-            json_get=lambda url, *_: JsonResponse(True, 200, primary if url == ENTITLEMENT_URL else fallback))
-        loop = self.loop((provider,))
-        watch = WatchAccountRefresh(MailboxWork(loop), clock_ms=loop.wall_ms, monotonic=lambda: self.clock[0])
+        feed = CopilotRefresh(Path(tmp.name))
+        self.addCleanup(feed.loop.close)
+        return feed
 
-        def observe(at):
-            self.clock[0] = at
-            loop.tick()
-            wait_for(lambda: (loop.tick(), not loop.pending)[1])
-            self.assertTrue(watch.refresh(now_ms=loop.wall_ms()))
-            account, = watch.snapshots
-            return account
-
-        first = observe(0)
+    def test_copilot_conflicting_fallback_retries_without_renewing_verified_quota(self):
+        feed = self.copilot()
+        first = feed.observe(0)
         self.assertEqual((30000, 6000), (first.quotas[0].limit, first.quotas[0].used))
+        premium = feed.primary["quotas"]["premiumInteractionsQuota"]
         del premium["creditsUsed"]
         for second, state in ((30, "retrying"), (35, "retrying"), (45, "unverified")):
-            retained = observe(second)
+            if second == 35:
+                # A competing finite denominator in the same scope is not a
+                # verified recovery either.
+                feed.fallback["quota_snapshots"]["premium_interactions"] = {"entitlement": 40000, "credits_used": 25000}
+            retained = feed.observe(second)
             self.assertEqual(("stale", state, 100000),
                              (retained.availability, retained.quota_verification, retained.fetched_at_ms))
             self.assertEqual(first.quotas, retained.quotas)
-            self.assertEqual(100000, watch.seen_ms[first.key])
-        self.clock[0] = 301  # No new response: the *original* observation has expired.
-        watch.refresh(now_ms=loop.wall_ms())
-        expired, = watch.snapshots
+            self.assertEqual(100000, feed.watch.seen_ms[first.key])
+        expired = feed.display(301)  # No new response: the *original* observation has expired.
         self.assertEqual(("unavailable", "unverified", ()), (expired.availability, expired.quota_verification, expired.quotas))
         premium.update(total=40000, creditsUsed=12000)
-        recovered = observe(302)
+        recovered = feed.observe(302)
         self.assertEqual(("available", None, 40000, 28000),
                          (recovered.availability, recovered.quota_verification, recovered.quotas[0].limit,
                           recovered.quotas[0].remaining))
+
+    def test_copilot_first_observation_and_corroborated_quota_changes(self):
+        feed = self.copilot()
+        premium = feed.primary["quotas"]["premiumInteractionsQuota"]
+        premium.clear()
+        premium["total"] = 0
+        fallback = feed.fallback["quota_snapshots"]["premium_interactions"]
+        fallback.clear()
+        unknown = feed.observe(0)
+        self.assertFalse(any(q.unlimited or q.limit is not None for q in unknown.quotas))
+        fallback["unlimited"] = True
+        self.assertTrue(feed.observe(5).quotas[0].unlimited)
+        premium.update(total=30000, creditsUsed=6000)
+        finite = feed.observe(35)
+        self.assertEqual(30000, finite.quotas[0].limit)
+
+        # Missing primary with repeated fallback alone cannot establish a switch.
+        scoped_primary = feed.primary
+        feed.primary = JsonResponse(False, 503)
+        for second in (65, 70, 80):
+            self.assertEqual(finite.quotas, feed.observe(second).quotas)
+        feed.primary = scoped_primary
+        premium.clear()
+        premium.update(total=0, hasQuota=True)
+        for second in (100, 160):
+            self.assertEqual(finite.quotas[0].limit, feed.observe(second).quotas[0].limit)
+        established = feed.observe(220)
+        self.assertTrue(established.quotas[0].unlimited)
+        self.assertEqual(("available", None), (established.availability, established.quota_verification))
+
+    def test_copilot_new_credential_cannot_inherit_finite_quota_or_warning(self):
+        feed = self.copilot()
+        feed.observe(0)
+        feed.primary = JsonResponse(False, 503)
+        for second in (30, 35, 45):
+            old = feed.observe(second)
+        self.assertEqual(("unverified", 30000), (old.quota_verification, old.quotas[0].limit))
+        feed.credential("replacement-fixture")
+        replacement = feed.observe(50)
+        self.assertEqual(old.key, replacement.key, "same visible account slot")
+        self.assertEqual(("available", None, True),
+                         (replacement.availability, replacement.quota_verification, replacement.quotas[0].unlimited))
+        feed.fallback = JsonResponse(False, 401)
+        rejected = feed.observe(80)
+        self.assertEqual(("unavailable", None, ()), (rejected.availability, rejected.quota_verification, rejected.quotas))
 
     def test_durable_errors_never_use_fast_retry_schedule(self):
         provider = ControlledQuota(self.clock)
