@@ -477,12 +477,17 @@ function setup() {
   // Independent acquisition lanes: prompt progress cannot hide a stuck Daily read.
   const lane = setup().controller, start = now, value = JSON.parse(JSON.stringify(healthy));
   lane.update(value);
-  const before = lane.observations.view.accounts.accounts[0];
+  // Copilot is already reconciled by acquisition/Watch, including expiry.
+  // Exercise Mini's client-side retention on a still-client-managed account.
+  const retainedIndex = value.view.accounts.accounts.findIndex(item =>
+    item.observation.provider_id !== 'github-copilot' && item.primary.used_fraction != null && !item.primary.restricted);
+  assert.notEqual(retainedIndex,-1);
+  const before = lane.observations.view.accounts.accounts[retainedIndex];
   value.view = {...value.view,daily_state:'retrying',accounts:{...value.view.accounts,accounts:value.view.accounts.accounts.map((item,index)=>
-    index ? item : {...item,observation:{...item.observation,availability:'unavailable'},primary:{...item.primary,used_percent:'—',used_fraction:null}})}};
+    index !== retainedIndex ? item : {...item,observation:{...item.observation,availability:'unavailable'},primary:{...item.primary,used_percent:'—',used_fraction:null}})}};
   lane.update(value);
-  assert.equal(lane.observations.view.accounts.accounts[0].primary.used_percent,before.primary.used_percent,'failed quota reads keep real percentages');
-  assert.equal(lane.observations.view.accounts.accounts[0].observation.availability,'unavailable','retention does not invent quota freshness');
+  assert.equal(lane.observations.view.accounts.accounts[retainedIndex].primary.used_percent,before.primary.used_percent,'failed quota reads keep real percentages');
+  assert.equal(lane.observations.view.accounts.accounts[retainedIndex].observation.availability,'unavailable','retention does not invent quota freshness');
   now = start+599999; value.view = {...healthy.view,now_ms:healthy.view.now_ms+5,daily_state:'retrying',
     active_cards:healthy.view.active_cards.map(card=>({...card,observed_at_ms:card.observed_at_ms+2})),
     accounts:{...healthy.view.accounts,accounts:healthy.view.accounts.accounts.map(item=>

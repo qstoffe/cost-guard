@@ -31,6 +31,8 @@ from .credentials import provider_credentials
 
 ENTITLEMENT_URL = "https://github.com/github-copilot/chat/entitlement"
 INTERNAL_USER_URL = "https://api.github.com/copilot_internal/user"
+QUOTA_UNVERIFIED = "quota_unverified"
+UNLIMITED_CORROBORATED = "unlimited_corroborated"
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,12 +270,14 @@ def convert_entitlement_payload(payload: object, *, fetched_at_ms: int | None = 
     if total is None and isinstance(quotas.get("limits"), Mapping):
         total = quotas["limits"].get("premiumInteractions")
     used = premium.get("creditsUsed") if isinstance(premium, Mapping) else None
-    if not premium and not _copilot_plan(payload):
+    if not isinstance(premium, Mapping) and total is None and not _copilot_plan(payload):
         return replace(_unavailable("GitHub Copilot entitlement did not return quota data", fetched_at_ms=now),
                        availability="error", observations={"parser_reason": "parser_failure"})
     snapshot = _quota_snapshot(used=_number(used), total=_number(total), remaining_percentage=None, status=status, fetched_at_ms=now,
                               plan=_copilot_plan(payload), reset_at_ms=_reset_at_ms(payload))
-    return replace(snapshot, billing_components=_extra_credit_limits(premium))
+    return replace(snapshot, billing_components=_extra_credit_limits(premium), observations={
+        **snapshot.observations, "entitlement_quota_present": bool(premium) or total is not None,
+    })
 
 
 def convert_internal_user_payload(payload: object, *, fetched_at_ms: int | None = None) -> QuotaSnapshot:
@@ -302,12 +306,37 @@ def convert_internal_user_payload(payload: object, *, fetched_at_ms: int | None 
 
 
 def _combine_quota(entitlement: QuotaSnapshot, user: QuotaSnapshot) -> QuotaSnapshot:
-    data = entitlement if entitlement.available and entitlement.availability == "available" else user
+    primary_usable = entitlement.available and entitlement.availability == "available"
+    data = entitlement if primary_usable else user
     if not data.available and entitlement.available:
         data = entitlement
-    status = entitlement.usage_status if entitlement.usage_status is not AccountUsageStatus.UNKNOWN else user.usage_status
-    plan = entitlement.plan or user.plan
-    return replace(data, plan=plan, usage_status=status,
+    primary = next(iter(entitlement.windows), None)
+    fallback = next(iter(user.windows), None)
+    primary_limit = primary.native_limit if primary else None
+    reported_limit = _number(entitlement.observations.get("entitlement"))
+    primary_finite = reported_limit is not None and reported_limit > 0
+    explicit_unlimited = fallback is not None and fallback.unlimited
+    same_scope = not (
+        (entitlement.plan and user.plan and entitlement.plan != user.plan)
+        or (primary and fallback and primary.reset_at_ms is not None and fallback.reset_at_ms is not None
+            and primary.reset_at_ms != fallback.reset_at_ms)
+    )
+    if not same_scope and (primary_usable or primary_limit is not None):
+        return entitlement
+    # A finite monthly limit is evidence even if the provider omitted the usage.
+    # Do not combine partial entitlement and incompatible fallback figures.
+    fallback_limit = fallback.native_limit if fallback else None
+    competing_limits = primary_finite and (
+        explicit_unlimited or (fallback_limit is not None and reported_limit != fallback_limit)
+    )
+    conflict = not same_scope or (not primary_usable and competing_limits)
+    if primary_limit is not None and not explicit_unlimited and fallback_limit is None:
+        data = entitlement
+    status = entitlement.usage_status
+    if status is AccountUsageStatus.UNKNOWN and same_scope:
+        status = user.usage_status
+    plan = entitlement.plan or (user.plan if same_scope else None)
+    combined = replace(data, plan=plan, usage_status=status,
                    windows=tuple(replace(window, status=status) for window in data.windows),
                    billing_components=entitlement.billing_components or user.billing_components,
                    warnings=(("⚠  COPILOT PAUSED: GitHub reported hasQuota=false.",) if status is AccountUsageStatus.BLOCKED else ()),
@@ -315,9 +344,30 @@ def _combine_quota(entitlement: QuotaSnapshot, user: QuotaSnapshot) -> QuotaSnap
                        "has_quota": None if status is AccountUsageStatus.UNKNOWN else status is AccountUsageStatus.AVAILABLE,
                        "primary_has_quota": entitlement.observations.get("has_quota"),
                        "fallback_has_quota": user.observations.get("has_quota"),
-                       "entitlement_http_status": entitlement.observations.get("http_status"),
-                       "internal_http_status": user.observations.get("http_status"),
-                   })
+                        "entitlement_http_status": entitlement.observations.get("http_status"),
+                        "internal_http_status": user.observations.get("http_status"),
+                        "entitlement_quota_present": entitlement.observations.get("entitlement_quota_present", False),
+                        "entitlement_finite_limit": primary_finite,
+                        "fallback_explicit_unlimited": explicit_unlimited,
+                        UNLIMITED_CORROBORATED: bool(
+                            explicit_unlimited and same_scope and not primary_finite
+                            and entitlement.observations.get("entitlement_quota_present")
+                        ),
+                    })
+    if not conflict:
+        return combined
+    # Preserve only the primary scope when asking the retention layer to retry.
+    windows = tuple(replace(window, unlimited=False, native_limit=None, native_used=None,
+                            used_fraction=None, remaining_fraction=None, status=status)
+                    for window in entitlement.windows)
+    return replace(combined, available=False, availability="error", windows=windows,
+                   billing_components=(), reason="GitHub Copilot quota could not be verified",
+                   observations={**entitlement.observations, **{
+                       key: combined.observations[key] for key in (
+                           "entitlement_http_status", "internal_http_status", "entitlement_finite_limit",
+                           "fallback_explicit_unlimited", UNLIMITED_CORROBORATED,
+                       )
+                   }, "parser_reason": QUOTA_UNVERIFIED})
 
 
 class GitHubCopilotAccountProvider:
@@ -415,15 +465,18 @@ class GitHubCopilotAccountProvider:
                 })
                 return _combine_quota(entitlement_result, mapped) if entitlement_result is not None else mapped
 
-            if entitlement_result is not None and entitlement_result.available:
-                return entitlement_result
-            if entitlement_result is not None and entitlement_result.usage_status is not AccountUsageStatus.UNKNOWN:
+            if entitlement_result is not None and (
+                entitlement_result.availability == "available"
+                or entitlement_result.usage_status is AccountUsageStatus.BLOCKED
+            ):
                 return entitlement_result
             if user_probe.status_code in (401, 403):
                 return replace(_unavailable("GitHub Copilot sign-in was rejected; sign in to GitHub Copilot again in OpenCode.", fetched_at_ms=now),
                                availability="unavailable", observations={
                                    "http_status": user_probe.status_code, "parser_reason": "auth_failure",
                                    "user_action": "Sign-in rejected; sign in to GitHub again in OpenCode"})
+            if entitlement_result is not None and entitlement_result.available:
+                return entitlement_result
             if user_probe.network_error and entitlement_probe.network_error:
                 return replace(_unavailable("GitHub Copilot quota request failed (network)", fetched_at_ms=now),
                                availability="error", observations={"http_status": 0, "parser_reason": "network_failure"})

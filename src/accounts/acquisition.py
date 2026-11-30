@@ -15,6 +15,7 @@ from typing import Callable, Sequence
 from src.domain import AccountRef, AccountSnapshot, AccountUsageStatus
 from src.runtime_errors import recoverable, recovered
 from .base import normalize_quota
+from .copilot_verification import CopilotQuotaVerification
 from .discovery import AccountCandidate, AccountDiscovery
 from .refresh_policy import ProviderRefresh, WATCH_TIMEOUT_SECONDS, transient_failure
 from .quota_observations import QuotaObservations
@@ -77,6 +78,7 @@ class AccountAcquisition:
         self.observations = QuotaObservations(continuous=continuous)
         self._desired: dict[int, AccountCandidate] = {}
         self._observed_at_ms: dict[tuple[str, str, str], int] = {}
+        self._copilot_verification: dict[int, dict[tuple[str, str, str], CopilotQuotaVerification]] = {}
         self._stop = threading.Event()
         self._jobs: Queue = Queue(self.limit)
         self._results: Queue = Queue()
@@ -123,7 +125,7 @@ class AccountAcquisition:
         provider.credential_records = records
         return replace(candidate, provider=provider, records=records)
 
-    def _apply(self, candidate: AccountCandidate, accounts: tuple[AccountSnapshot, ...]) -> None:
+    def _apply(self, candidate: AccountCandidate, accounts: tuple[AccountSnapshot, ...]) -> tuple[AccountSnapshot, ...]:
         """A targeted retry observes only its pinned records, not cached neighbors."""
         previous = self._snapshots.get(candidate.slot, ())
         locators = {(r.ref.source_instance, r.ref.source_account) for r in candidate.records or ()}
@@ -133,15 +135,33 @@ class AccountAcquisition:
                           and (item.ref.source_instance, item.ref.source_account) not in locators)
         incoming = {item.key for item in accounts + untouched}
         removed = tuple(replace(item, quotas=(), billing=(), plan=None, availability="unavailable",
-                                reason="Account no longer configured", observations={"parser_reason": "auth_failure"})
+                                reason="Account no longer configured", observations={"parser_reason": "auth_failure"},
+                                quota_verification=None, quota_verification_generation=None)
                         for item in previous if item.key not in incoming and item.availability != "unavailable"
                         and candidate.provider.provider_id != "openai")
+        states = self._copilot_verification.get(candidate.slot)
+        if states is not None:
+            for key in states.keys() - incoming:
+                del states[key]
+            accounts = tuple(self._verify_copilot(states, item) for item in accounts)
         self._publish(candidate.slot, accounts + untouched + removed, observed={item.key for item in accounts + removed})
+        return accounts
+
+    @staticmethod
+    def _verify_copilot(states: dict, item: AccountSnapshot) -> AccountSnapshot:
+        if (item.availability == "unavailable" or item.observations.get("parser_reason") == "auth_failure"
+                or item.observations.get("http_status") in (401, 403)):
+            states.pop(item.key, None)
+            return replace(item, quota_verification=None, quota_verification_generation=None)
+        state = states.get(item.key)
+        if state is None:
+            state = states[item.key] = CopilotQuotaVerification()
+        return state.observe(item)
 
     def _timeout(self, attempt: _Attempt, now_ms: int, completed_at: float) -> None:
         candidate = attempt.candidate
         accounts = _failure(candidate, self._snapshots.get(candidate.slot, ()), self.source_id, now_ms, timeout=True)
-        self._apply(candidate, accounts)
+        accounts = self._apply(candidate, accounts)
         self.refresh[candidate.slot].complete((), completed_at, timeout=True)
         self._record(attempt, accounts, now_ms)
 
@@ -166,10 +186,13 @@ class AccountAcquisition:
             state = self.refresh.get(slot)
             if state is None or state.revision != candidate.revision:
                 self.refresh[slot] = ProviderRefresh(candidate.revision)
+                if candidate.provider.provider_id == "github-copilot" and self.continuous:
+                    self._copilot_verification[slot] = {}
                 if state is not None and slot in self._snapshots:
                     self._publish(slot, tuple(replace(item, quotas=(), billing=(), plan=None, availability="unavailable",
                                                      reason="Account credentials changed; verification pending",
-                                                     observations={"parser_reason": "auth_failure"})
+                                                     observations={"parser_reason": "auth_failure"},
+                                                     quota_verification=None, quota_verification_generation=None)
                                               for item in self._snapshots[slot]))
         # Explicitly disappeared credentials must not remain verified capacity.
         for slot, previous in tuple(self._snapshots.items()):
@@ -184,12 +207,17 @@ class AccountAcquisition:
                 continue  # Other identity sources own their signed-out contract.
             removed = tuple(replace(item, fetched_at_ms=now_ms, quotas=(), billing=(), plan=None,
                                     availability="unavailable", reason="Account no longer configured",
-                                    observations={"parser_reason": "auth_failure"})
+                                    observations={"parser_reason": "auth_failure"},
+                                    quota_verification=None, quota_verification_generation=None)
                             if (item.ref.source_instance, item.ref.source_account) not in locators else item for item in previous)
             if previous and previous[0].ref.provider_id == "openai":
                 keys = {record.ref.key for record in candidate.records or ()} if candidate else set()
                 removed = tuple(item for item in removed if item.key in keys)
             if removed != previous:
+                states = self._copilot_verification.get(slot, {})
+                for item in removed:
+                    if item.availability == "unavailable":
+                        states.pop(item.key, None)
                 self._publish(slot, removed)
         for slot, attempt in self._running.items():
             current = desired.get(slot)
@@ -285,7 +313,7 @@ class AccountAcquisition:
             elif not attempt.expired:
                 # Accounts absent in a completed, successful inventory are no
                 # longer configured; pending providers are never treated absent.
-                self._apply(attempt.candidate, accounts)
+                accounts = self._apply(attempt.candidate, accounts)
                 self.refresh[slot].complete(accounts, completed_at)
                 self._record(attempt, accounts, observed_ms)
                 self._observed_at_ms.update((item.key, observed_ms) for item in accounts

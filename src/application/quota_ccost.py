@@ -79,6 +79,8 @@ def period_capacity_help(reference, values):
 
 
 def capacity_provenance(reference):
+    if reference.get("last_known"):
+        return "\nShowing the last known quota."
     if reference.get("retained_capacity"):
         return "\nRetained from an earlier qualified usage observation."
     return partial_help(reference)
@@ -179,9 +181,10 @@ def quota_ccost_values(values, now_ms, *, offer=None):
     basis = "unknown"
     retained_capacity = idle_estimate = False
     deadline = values.get("reset_at_ms")
-    current = (values.get("availability") in {"available", "partial"} and values.get("origin") == "provider_native" and
-               values.get("status") not in {"stale", "unavailable", "error", "paused", "invalid"} and
-               (deadline is None or now_ms is None or deadline > now_ms))
+    applicable = (values.get("origin") == "provider_native"
+                  and values.get("status") not in {"stale", "unavailable", "error", "paused", "invalid"}
+                  and (deadline is None or now_ms is None or deadline > now_ms))
+    current = applicable and values.get("availability") in {"available", "partial"}
     limit = values.get("limit")
     limit = None if limit is None else Decimal(limit)
     native_used, native_remaining, fraction = (None if values.get(key) is None else Decimal(values[key])
@@ -190,13 +193,16 @@ def quota_ccost_values(values, now_ms, *, offer=None):
     # Recognize the conversion separately from freshness/validity. A failed native
     # mapping must not fall through to independently observed OpenCode Used.
     direct = direct_native_ccost(values, context["provider_id"])
+    # Retained provider-native figures are still displayable in their window.
+    # A stale snapshot cannot qualify local usage or estimates as current.
+    last_known = applicable and direct and values.get("availability") == "stale" and values.get("last_known") is True
     verified = values.get("reference_ccost_capacity")
     convertible = direct or verified is not None
     if convertible and not values.get("unlimited"):
         used = None
     if values.get("unlimited"):
         basis = "unlimited"
-    elif current and coherent:
+    elif (current or last_known) and coherent:
         if convertible:
             if values.get("status") != "blocked" and values.get("window_active") is not False:
                 capacity = Decimal(verified) if verified is not None else limit
@@ -231,7 +237,7 @@ def quota_ccost_values(values, now_ms, *, offer=None):
         if basis == "unknown" else "")
     return dict(**monthly_values(values, capacity, reason, coherent, current, now_ms, idle_estimate=idle_estimate),
                 context=context, cost=cost, used=used, capacity=capacity, remaining=remaining,
-                basis=basis, coherent=coherent, current=current, capacity_reason=reason,
+                 basis=basis, coherent=coherent, current=current, last_known=last_known, capacity_reason=reason,
                 fraction_used=1 - fraction if basis == "ratio" and offer is None else None,
                 retained_capacity=retained_capacity)
 
@@ -254,7 +260,7 @@ def quota_ccost_pace(values, now_ms, reference=None):
     counts = dict(pace.fields)
     days, workdays = counts["days"], counts["workdays"]
     if (remaining is None or not remaining.is_finite() or remaining < 0 or reference.get("retained_capacity")
-            or not reference["current"] or days <= 0 or not 0 <= workdays <= days):
+             or not (reference["current"] or reference["last_known"]) or days <= 0 or not 0 <= workdays <= days):
         return None
     return record(ccost_remaining=remaining, ccost_per_day=remaining / days,
                   ccost_per_workday=remaining / workdays if workdays else None,
