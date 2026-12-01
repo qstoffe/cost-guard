@@ -42,7 +42,6 @@ module.exports = async ({command,evaluate,until,cases,tab,checks}) => {
     const copy=await evaluate(`document.getElementById('context-help').textContent`);
     assert.doesNotMatch(copy,forbidden);
     if(metric==='total-tokens') assert.equal(copy,'The robots have eaten the entire context buffet.');
-    if(metric==='token-rate') { assert.ok(copy.length<218); assert.match(copy,/snacks\.\n\n/); }
     await escape();
   }
   // Real headless pointer hover and emulated touch on a model help owner.

@@ -601,6 +601,21 @@ class DisplayHistoryTests(unittest.TestCase):
             self.assertTrue(view['history_progress']['complete'])
             self.assertTrue(reports.lookup(stats, config)['result']['view']['history_progress']['all']['complete'])
 
+        # A previous release stored rounded text as well as the raw rates. Both
+        # effort labels used to read "56 tok/s", but they straddle a km/h boundary.
+        from src.web.history_reports import VIEWS
+        _, [(_, fact)] = archive.history_item(VIEWS, 'all', 0)
+        row, = fact.value['views']['ai-stats']['view']['ai_stats']
+        card = next(m for m in row['metrics'] if m['metric'] == 'token-rate')
+        old_help = 'route/A\n\nBy Effort:\n• Default — 56 tok/s\n• High — 56 tok/s'
+        card.update(value='56', detail='activity', podium=[dict(provider='route', model='A', label='A',
+            tokens_per_second='56', speed='56 tok/s', sampled_calls=2, sample='2 sampled calls',
+            duration_ms=50000, output_tokens=2800, variant='', model_help=old_help,
+            display={'model_help': old_help}, by_effort=[dict(effort='Default', value='55.96'),
+                                                        dict(effort='High', value='56.04')])])
+        card['display'].update(value='56 tok/s', response_help='Output tokens per second.')
+        archive.publish_checkpoint(VIEWS, {'all': fact})
+
         # A restart can serve qualified committed history before a projector is available.
         reopened = HistoryReports(WebArchive(self.directory), lambda: self.pricing.catalog, projector=None)
         self.addCleanup(reopened.close)
@@ -617,6 +632,15 @@ class DisplayHistoryTests(unittest.TestCase):
         reopened.notify = on_restore
         reopened._load_checkpoint('all', stamp)
         restored, = notified
+        row, = reopened.lookup(stats, config)['result']['view']['ai_stats']
+        speed = next(m for m in row['metrics'] if m['metric'] == 'token-rate')
+        racer, = speed['podium']
+        self.assertEqual('202 km/h', speed['display']['value'])
+        self.assertIn('fictional meter', speed['display']['response_help'])
+        self.assertEqual('202 km/h', racer['speed'])
+        expected_help = 'route/A\n\nBy Effort:\n• Default — 201 km/h\n• High — 202 km/h'
+        self.assertEqual(expected_help, racer['model_help'])
+        self.assertEqual(expected_help, racer['display']['model_help'])
         self.assertEqual(2, restored['token_mix']['request_count'])
         self.assertEqual('partial', restored['token_mix_period']['coverage'])
         self.assertTrue(restored['history_progress']['restored'])

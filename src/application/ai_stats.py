@@ -1,8 +1,16 @@
-"""Prepared AI Stats values and stable original trait copy; no acquisition or math."""
-from decimal import Decimal, InvalidOperation
+"""Prepare AI Stats display values and copy without acquiring or aggregating data."""
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from src.display import duration_text
 from src.numbers import ccost_amount, ccost_unit
+
+KMH_PER_TPS = Decimal('3.6')
+RESPONSE_SPEED_HELP = ('Fuelled by tokens, racing against time.\n\n'
+    'One generated token, including reasoning, equals one fictional meter. '
+    'Generated tokens ÷ sampled response seconds × 3.6 gives approximate fictional km/h. '
+    'The clock includes provider waits, in-call context/cache processing and network latency, '
+    'but excludes separate local tool execution and waits. It measures more than streaming alone '
+    'and less than a full prompt.')
 
 COPY = {
     'hourly-rate': ('Budget build. Dangerous potential.', 'Standard-issue silicon. Surprisingly functional.', 'Premium silicon has expensive tastes.'),
@@ -62,14 +70,19 @@ def traffic_tokens(values):
     return {'value': speed_text(values['value']) if values.get('podium') else
                 'The stopwatch is waiting for a timed response.' if values.get('detail') else
                 'No races yet. The podium is polished.',
-        'trait': 'The silicon sprint podium.',
-        'response_help': 'The silicon sprinters are racing for snacks.\n\n'
-            'Approximate output tokens divided by sampled response time. Includes waiting and network time.'}
+        'trait': 'Pedal to the metal, silicon edition.',
+        'response_help': RESPONSE_SPEED_HELP}
 
 
 def speed_text(value):
-    value = Decimal(value)
-    return ('<0.1' if value < Decimal('.1') else compact_volume(value)) + ' tok/s'
+    speed = Decimal(value) * KMH_PER_TPS
+    if speed < 1:
+        amount = '<1'
+    elif speed < 1000:
+        amount = str(speed.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    else:
+        amount = compact_volume(speed)
+    return amount + ' km/h'
 
 
 def effort_amount(value, metric):
@@ -93,6 +106,34 @@ def response_tokens(row):
                 model_help=model_tooltip(row.provider, short_model(row), row.by_effort, 'token-rate'),
                 speed=speed_text(row.tokens_per_second),
                 sample=f'{row.sampled_calls} sampled call' + ('s' if row.sampled_calls != 1 else ''))
+
+
+def refresh_response_speed(metric):
+    """Reprepare a detached checkpoint's speed display from its retained raw rates."""
+    try:
+        card_tokens = traffic_tokens(metric)
+        racers = [(row, speed_text(row['tokens_per_second']),
+                   model_tooltip(row['provider'], row['label'],
+                                 ((item['effort'], item['value']) for item in row['by_effort']),
+                                 'token-rate'))
+                  for row in metric['podium']]
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        # A speed record without usable raw values must not discard the warm frame.
+        return
+    _refresh_display(metric, card_tokens)
+    for row, speed, help_text in racers:
+        row.update(speed=speed, model_help=help_text)
+        _refresh_display(row, {'model_help': help_text})
+
+
+def _refresh_display(record, tokens):
+    units = record.get('display_units')
+    displays = [record.get('display')]
+    if isinstance(units, dict):
+        displays.extend(units.values())
+    for display in displays:
+        if isinstance(display, dict):
+            display.update({key: value for key, value in tokens.items() if key in display})
 
 
 def short_model(row):

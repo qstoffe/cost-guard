@@ -105,7 +105,7 @@ class RecordedModelHelpTests(unittest.TestCase):
 
         self.assertEqual(Decimal(50), rows[0].tokens_per_second)
         self.assertEqual(('sonnet',), rows[0].recorded_models)
-        self.assertEqual('claude-agent/Claude Sonnet 5.5\n\nBy Effort:\n• Default — 50 tok/s', wire['model_help'])
+        self.assertEqual('claude-agent/Claude Sonnet 5.5\n\nBy Effort:\n• Default — 180 km/h', wire['model_help'])
         self.assertNotIn('Catalog modelID', wire['model_help'])
 
     def test_compaction_help_uses_its_own_recorded_model_not_the_main_prompt(self):
