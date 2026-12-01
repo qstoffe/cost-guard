@@ -49,55 +49,61 @@ async function main() {
   vm.runInContext("globalThis.view = new SessionDetail.View(api, 'root-0000')", context);
   const view = context.view; view.attached = true;
   page.quota_usage={scope:'same-source',accounts:[{observation:{id:'safe',provider_id:'synthetic',label:'Synthetic Plan'},
-    quotas:[{id:'five',label:'5-hour',contribution:'positive',percent:'~235%'},
-      {id:'model',label:'Special',scope:'model',model_id:'special',contribution:'zero',percent:'0%'}]},
-    {observation:{id:'unused',provider_id:'openai',label:'Unused'},quotas:[
-       {id:'weekly',label:'weekly',contribution:'unknown',percent:'?',reason:'Account allocation unavailable'}]}]};
+    quotas:[{id:'model',label:'Special',scope:'model',model_id:'special',contribution:'positive',percent:'85%'},
+      {id:'five',label:'5-hour',primary:true,contribution:'positive',percent:'~235%'}],
+    session_breakdown:{label:'5-hour',rows:[{title:'Child worker',percent:'~20%'}]}},
+    {observation:{id:'second',provider_id:'other',label:'Second Plan'},quotas:[
+       {id:'weekly',label:'weekly',primary:true,contribution:'unknown',percent:'?',reason:'Account allocation unavailable'}]}]};
   new Node('main').append(view.root);
   await view.load();
   assert.equal(view.heading.textContent,'Initial title');
   assert.equal(view.exporter.filename,'Initial title.zip');
-  assert.equal(view.root.children.at(-1),view.quotaUsage.root,'summary follows all existing activity');
+  assert.deepEqual(view.root.children.slice(-3),[view.overview.root,view.historySection.root,view.activitySection.root]);
+  assert.ok(view.overview.root.contains(view.quotaUsage.root));
   assert.ok(view.activitySection.root.contains(view.activity.root));
-  const quotaCard=view.quotaUsage.grid.children[0],quotaRow=quotaCard.children[1];
-  assert.match(quotaRow.textContent,/~235%/);
-   assert.equal(view.quotaUsage.grid.children.length,2,'unallocatable accounts explain their unknown share');
-  assert.equal(quotaCard.children.length,2,'zero model quota has no DOM slot');
-  assert.equal(quotaCard.children[0].tag,'h3','account is subordinate to the section h2');
-  page.quota_usage.accounts[0].quotas[0].percent='~117.5%';
+  const quotaLines=view.quotaUsage.root.querySelector('ul'), quotaRow=quotaLines.firstChild;
+  assert.deepEqual(quotaLines.children.map(n=>n.textContent),['Synthetic Plan · 5-hour — ~235%','Second Plan · Weekly — ?']);
+  assert.doesNotMatch(view.quotaUsage.root.textContent,/Special|Child worker/);
+  const primary=page.quota_usage.accounts[0].quotas[1];
+  primary.percent='~117.5%';
   await view.load();
-  assert.equal(view.quotaUsage.grid.children[0],quotaCard);
-  assert.equal(quotaCard.children[1],quotaRow);
-  assert.equal(quotaRow.textContent,'5-hour~117.5%','same-revision capacity update must not be skipped');
+  assert.equal(quotaLines.firstChild,quotaRow);
+  assert.equal(quotaRow.textContent,'Synthetic Plan · 5-hour — ~117.5%','same-revision capacity update must not be skipped');
   // Unit switching exercises the bound production heading and ordinary rows.
   vm.runInContext("ReportView.setUnit('usd');ReportView.syncUnits(view.root)",context);
-  assert.equal(quotaRow.textContent,'5-hour~117.5%');
+  assert.equal(quotaRow.textContent,'Synthetic Plan · 5-hour — ~117.5%');
   vm.runInContext("ReportView.setUnit('credits');ReportView.syncUnits(view.root)",context);
   const quotaValue=page.quota_usage; page.quota_usage=null; page.quota_state='pending'; await view.load();
-  assert.equal(view.quotaUsage.grid.children[0],quotaCard,'pending quota refresh retains the last usable card');
+  assert.equal(quotaLines.firstChild,quotaRow,'pending quota refresh retains the last usable share');
   page.quota_usage=quotaValue; page.quota_state='ready';
-  const tiny={id:'tiny',label:'weekly GPT-6',contribution:'positive',percent:'~0%'};
-  quotaValue.accounts[0].quotas.push(tiny); await view.load();
-  assert.equal(quotaCard.children[2].children[0].textContent,'Weekly GPT-6');
-  assert.equal(quotaCard.children[2].children[1].textContent,'~0%','typed positive wins over rounded text');
-   tiny.percent='?'; await view.load();
-   assert.equal(quotaCard.children[2].children[1].textContent,'?','positive membership survives unknown capacity');
-  tiny.contribution='zero'; await view.load();
-  assert.equal(quotaCard.children.length,2);
+  primary.percent='~0%'; await view.load();
+  assert.equal(quotaRow.textContent,'Synthetic Plan · 5-hour — ~0%','typed positive wins over rounded text');
+  primary.percent='?'; await view.load();
+  assert.equal(quotaRow.textContent,'Synthetic Plan · 5-hour — ?','unknown capacity never substitutes the secondary');
+  primary.contribution='zero'; await view.load();
+  assert.deepEqual(quotaLines.children.map(n=>n.textContent),['Second Plan · Weekly — ?']);
   assert.equal(view.body.children.length, 100);
-  assert.equal(view.body.children[0].children.length, 10);
+  assert.equal(view.body.children[0].children.length, 9);
   assert.equal(view.back.textContent, '↩ Back to Show All Sessions');
   assert.equal(view.back.getAttribute('aria-label'), 'Back to Show All Sessions');
   assert.equal(view.back.href, '#/sessions');
   assert.match(view.root.textContent, /Session ID: root-0000/);
   assert.match(view.footer.textContent, /Complete session/);
-  assert.equal(view.footer.children.length, 10);
+  assert.equal(view.footer.children.length, 9);
   // Metric availability is not Model invalidation: zero-token/scripted rows
   // must not close an actively read Model surface on an ordinary refresh.
   const modelNode = view.body.children[0].children[1].firstChild;
   modelNode.events.focus();
   const modelPanel = document.body.children.at(-1);
   assert.equal(modelPanel.hidden, false);
+  const effortPage=structuredClone(page), prompt=effortPage.result.view.prompt_blocks[0].rows[0];
+  prompt.watch_model='Single model'; prompt.has_model_details=false;
+  for (const [recorded,expected] of [['High','High'],['default','default'],[null,'N/A']]) {
+    prompt.watch_effort=recorded;
+    view.update(effortPage);
+    assert.equal(modelNode.textContent,'Single model');
+    assert.equal(modelPanel.textContent.split('\n')[0],'Reasoning effort: '+expected);
+  }
   const unavailable = JSON.parse(JSON.stringify(page));
   const eventId = unavailable.result.view.prompt_blocks[0].rows[0].event_id;
   unavailable.value_authority = {...unavailable.value_authority,
@@ -112,7 +118,7 @@ async function main() {
   page = input.changed;
   page.quota_usage={scope:'same-source',accounts:[]}; page.quota_state='ready';
   await view.load();
-  assert.equal(view.quotaUsage.grid.children.length,0,'observed removal clears old-account cards');
+  assert.equal(quotaLines.children.length,0,'observed removal clears old-account shares');
   assert.match(view.quotaUsage.empty.textContent,/No applicable quota/);
   assert.equal(view.body.children.length, 101);
   assert.equal(view.body.children[10], row);
@@ -562,7 +568,7 @@ async function main() {
    ictxPage.result.view.prompt_blocks[0].rows[0].display.incoming_context_tokens='2K → 19K';
    ictxPage.result.view.prompt_blocks[0].rows[0].display.first_incoming_context_tokens='17K';
    page=ictxPage; view.attached=true; await view.load();
-   assert.equal(view.body.children[0].children[6].textContent,'17K');
+   assert.equal(view.body.children[0].children[4].textContent,'17K');
    view.detach();
     await require('../fixtures/session_refresh_vm.cjs')({vm, context, Node, input, document, delays});
     require('../fixtures/session_values_vm.cjs')({vm, context, Node, input, document});

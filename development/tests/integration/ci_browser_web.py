@@ -188,11 +188,19 @@ def main():
                 expect(page.locator("#result")).to_contain_text("<script>PRIVATE_TEXT</script>")
                 assert page.locator("#result script").count() == 0
                 assert history.locator("th").all_text_contents() == [
-                    "Prompt", "Model", "Effort", "CCost", "Calls", "Duration", "Ictx", "Ictx CCost", "Extra CCost", "Token Mix %"]
-                assert history.locator("tfoot td").count() == 10
+                    "Prompt", "Model", "Calls", "Duration", "Ictx", "CCost", "Ictx CCost", "Extra CCost", "Token Mix %"]
+                assert history.locator("tfoot td").count() == 9
+                assert page.locator("#result h2").all_text_contents() == ["Session overview", "Prompt history", "Tools and Skills"]
+                assert page.locator(".sessions-catalog, .session-workspace-panel").count() == 0
+                expect(page.locator(".session-detail-overview").get_by_role("heading", name="Quota Usage")).to_be_visible()
+                model = history.locator("tbody tr").first.locator("td").nth(1).locator(".help-value")
+                for activate in (model.hover, model.focus):
+                    activate()
+                    expect(page.get_by_role("tooltip")).to_contain_text("Reasoning effort:")
+                    page.keyboard.press("Escape")
                 expect(page.locator("#result")).to_contain_text("Session ID: root")
                 assert not page.locator(".toolbar").is_visible()
-                evidence["checks"].append("live complete ten-column session history and canonical footer; hostile title remains literal text")
+                evidence["checks"].append("standalone Detail, ordered sections, quota in overview, nine history columns and footer, Model effort help; hostile title stays literal")
                 page.set_viewport_size({"width": 360, "height": 844})
                 page.keyboard.press('Tab')
                 page.locator("#skip").focus()

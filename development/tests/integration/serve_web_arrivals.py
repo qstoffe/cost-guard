@@ -53,10 +53,10 @@ class ControlledCatalog(SessionCatalog):
         for key in self.roots:
             self.observations.setdefault(key, {}).setdefault("title_ms", int(time.time() * 1000))
 
-    def observe_prompts(self, evidence):
+    def observe_prompts(self, evidence, **kwargs):
         evidence = tuple(evidence)
-        super().observe_prompts(evidence)
-        for root, _, observed_at, prompt, start, running, _, _ in evidence:
+        super().observe_prompts(evidence, **kwargs)
+        for root, _, observed_at, prompt, start, running, *_ in evidence:
             if running and prompt and start and 0 <= self.clock_ms() - observed_at <= 15_000:
                 self.observations.setdefault(root.session_id, {}).setdefault("running_ms", int(time.time() * 1000))
 

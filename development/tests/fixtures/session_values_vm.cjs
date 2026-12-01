@@ -13,15 +13,15 @@ module.exports = ({vm, context, Node, input, document}) => {
   data.value_authority = {scope:'source/session/epoch', totals:Object.fromEntries(keys.map(key=>[key,'pending'])),
     rows:{'live-prompt':'pending'}};
   row.token_mix_percent = null; row.display.token_mix_percent = 'running - consider ABORT';
-  const mix = () => view.body.children[0].children[9].textContent;
+  const mix = () => mixSlot().textContent;
   const cold = JSON.parse(JSON.stringify(data));
   cold.result.view.prompt_blocks[0].rows[0].token_mix_percent=[2,96,1,1];
   view.update(cold);
-  const mixSlot = () => view.body.children[0].children[9].firstChild;
+  const mixSlot = () => view.body.children[0].children[8].firstChild;
   const indicator = pending(mixSlot(), 'prompt token mix');
   view.update(data);
   assert.equal(pending(mixSlot(), 'prompt token mix'), indicator, 'raw, unqualified percentages do not resolve the slot');
-  pending(view.footer.children[4].firstChild, 'session total calls');
+  pending(view.footer.children[2].firstChild, 'session total calls');
   row.token_mix_percent = [2,96,1,1]; row.display.token_mix_percent = '2/96/1/1';
   block.total_calls=42; block.duration_ms=9000; block.total_ccost='12';
   block.total_incoming_context_ccost='70'; block.total_extra_ccost='30'; block.total_token_mix_percent=[2,96,1,1];
@@ -34,12 +34,13 @@ module.exports = ({vm, context, Node, input, document}) => {
   const cells=[...view.footer.children], targets=cells.map(cell=>cell.children[0]), before=cells.map(cell=>cell.textContent);
   assert.equal(mix(), '2/96/1/1');
   assert.equal(indicator.parentNode, null);
-  assert.deepEqual(before.slice(3), ['12','42','9s','—','70','30','2/96/1/1']);
+  assert.deepEqual(before, ['Complete session','','42','9s','—','12','70','30','2/96/1/1']);
+  const [, , calls, duration, , costCell, incomingCost, extraCost] = cells;
   const raw=JSON.stringify(data);
   for (let poll=0;poll<5;poll++) view.update(data);
   assert.equal(JSON.stringify(data),raw);
   assert.ok(cells.every((cell,index)=>cell===view.footer.children[index] && targets[index]===cell.children[0]));
-  document.activeElement=targets[3]; targets[3].events.focus();
+  document.activeElement=costCell.firstChild; costCell.firstChild.events.focus();
   const help=document.body.children.at(-1);
   row.token_mix_percent=null; row.display.token_mix_percent='running';
   data.value_authority.rows['live-prompt']='pending';
@@ -55,21 +56,21 @@ module.exports = ({vm, context, Node, input, document}) => {
    }
   assert.equal(mix(),'2/96/1/1');
   assert.deepEqual(cells.map(cell=>cell.textContent),before);
-  assert.equal(document.activeElement,targets[3]);
+  assert.equal(document.activeElement,costCell.firstChild);
   assert.equal(document.body.children.at(-1),help);
   vm.runInContext('ReportView.setUnit("usd", stable.root)',context);
-  assert.equal(cells[3].textContent,'$1.20');
-  assert.equal(cells[7].textContent,'$0.70');
-  assert.equal(cells[8].textContent,'$0.30');
+  assert.equal(costCell.textContent,'$1.20');
+  assert.equal(incomingCost.textContent,'$0.70');
+  assert.equal(extraCost.textContent,'$0.30');
   vm.runInContext('ReportView.setUnit("credits", stable.root)',context);
   document.activeElement=null;
   // Independent field qualification and authoritative decreases/zero are replacements.
   data.value_authority.totals.total_calls='known'; block.total_calls=0; view.update(data);
-  assert.equal(cells[4].textContent,'0'); assert.equal(cells[5].textContent,'9s');
+  assert.equal(calls.textContent,'0'); assert.equal(duration.textContent,'9s');
   data.value_authority.totals.total_ccost='known'; view.update(data);
-  assert.equal(cells[3].textContent,'0');
+  assert.equal(costCell.textContent,'0');
   data.value_authority.totals.duration_ms='known'; block.duration_ms=1000; block.display.duration_ms='1s';view.update(data);
-  assert.equal(cells[5].textContent,'1s');
+  assert.equal(duration.textContent,'1s');
   row.token_mix_percent=[0,98,1,1];row.display.token_mix_percent='0/98/1/1';
   data.value_authority.rows['live-prompt']='known';view.update(data);assert.equal(mix(),'0/98/1/1');
   row.in_progress=false;view.update(data);assert.equal(mix(),'0/98/1/1');
@@ -79,8 +80,8 @@ module.exports = ({vm, context, Node, input, document}) => {
   data.value_authority.rows={'new-prompt':'pending'};view.update(data);
   pending(mixSlot(), 'prompt token mix'); // No cross-prompt reuse.
   data.value_authority.scope='other-source';view.update(data);
-  assert.equal(cells[5].parentNode,null,'incompatible source clears even protected old cells');
-  assert.notEqual(view.footer.children[7].textContent,'70','source switch clears prior component');
+  assert.equal(duration.parentNode,null,'incompatible source clears even protected old cells');
+  assert.notEqual(view.footer.children[6].textContent,'70','source switch clears prior component');
   view.invalidateValues();
   assert.equal(view.body.children.length,0);assert.equal(view.footer.children.length,0);
   assert.equal(view.values.mixes.size,0);assert.equal(view.values.totals.size,0);
@@ -91,7 +92,7 @@ module.exports = ({vm, context, Node, input, document}) => {
   delete legacy.value_authority;
   const legacyRow = legacy.result.view.prompt_blocks[0].rows[0];
   legacyRow.unresolved_cost = true;
-  const cost = () => view.body.children[0].children[3].textContent;
+  const cost = () => view.body.children[0].children[5].textContent;
   const publishCost = amount => {
     legacyRow.ccost = amount; legacyRow.display.ccost = amount;
     legacyRow.display_units = {credits:{ccost:amount},usd:{ccost:'$'+(Number(amount)/100).toFixed(2)}};

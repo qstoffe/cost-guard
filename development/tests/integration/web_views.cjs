@@ -260,7 +260,7 @@ async function main() {
    const snapshot = ids.result.textContent;
    assert.match(snapshot, /\[RUNNING\]/);
   const headers = all(historyTable(), 'th').map(node => node.textContent);
-   assert.deepEqual(headers, ['Prompt', 'Model', 'Effort', 'CCost', 'Calls', 'Duration', 'Ictx', 'Ictx CCost', 'Extra CCost', 'Token Mix %']);
+   assert.deepEqual(headers, ['Prompt', 'Model', 'Calls', 'Duration', 'Ictx', 'CCost', 'Ictx CCost', 'Extra CCost', 'Token Mix %']);
   const totals = all(ids.result, 'tfoot')[0].textContent;
    assert.equal(historyTable().querySelector('tbody').children.length, 151);
   assert.equal(all(ids.result, 'tfoot')[0].textContent, totals);

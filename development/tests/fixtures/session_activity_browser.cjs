@@ -7,13 +7,16 @@ module.exports = async function activity({evaluate, until, fixture, command}) {
   await until('current?.detail?.data?.activity?.failed_count === 60');
   assert.deepEqual(await evaluate(`(() => {const a=current.detail.activity;return [
     a.root.querySelectorAll(':scope > details').length,a.tools.node.open,a.skills.node.open,
-    current.detail.data.activity.failures.length,current.detail.body.children.length];})()`),[2,false,false,25,3]);
+    current.detail.data.activity.failures.length,current.detail.body.children.length];})()`),[2,true,true,25,3]);
   assert.match(await evaluate('current.detail.activity.tools.summary.textContent'),/65 tool calls.*61 failed \/ cancelled/);
   assert.equal(await evaluate('current.detail.activity.skills.summary.textContent'),'Skills · 1 confirmed custom skills');
-  assert.equal(await evaluate('current.detail.body.children[0].children[4].textContent'),'3','wrapper, child and continuation model calls are not tool counts');
-  // Native keyboard activation of the initially closed top-level disclosure.
+  assert.equal(await evaluate('current.detail.body.querySelector(".session-history-calls").textContent'),'3','wrapper, child and continuation model calls are not tool counts');
+  // Keyboard activation closes and re-opens the initially expanded disclosure.
   await evaluate('current.detail.activity.tools.summary.focus()');
   assert.equal(await evaluate('document.activeElement===current.detail.activity.tools.summary'),true);
+  await command('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32,text:' '});
+  await command('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
+  await until('!current.detail.activity.tools.node.open');
   await command('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32,text:' '});
   await command('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
   await until('current.detail.activity.tools.node.open');
@@ -38,7 +41,7 @@ module.exports = async function activity({evaluate, until, fixture, command}) {
   const cancel = await evaluate(`[...current.detail.activity.tools.rows.values()].find(v=>v.summary?.textContent==='1 × shell cancelled').list.textContent`);
   assert.match(cancel,/Recorded outcome: cancelled; source status: error/);
   assert.match(cancel,/--token \[redacted\] --check/);
-  checks.push('three prompts/compaction; separate model calls; two closed panels; keyboard opening; 60 distinct read failures plus cancellation reachable in 25-call pages; redaction and unavailable reason');
+  checks.push('three prompts/compaction; separate model calls; expanded panels; keyboard toggle; 60 distinct read failures plus cancellation reachable in 25-call pages; redaction and unavailable reason');
   // Keep actual selected text, scroll and focused native summary through live growth.
   await evaluate(`call.summary.focus();window.range=document.createRange();range.selectNodeContents(input);
     getSelection().removeAllRanges();getSelection().addRange(range);window.selected=getSelection().toString();
@@ -68,12 +71,12 @@ module.exports = async function activity({evaluate, until, fixture, command}) {
   const point = await evaluate(`(() => {const n=current.detail.activity.skills.summary;n.scrollIntoView({block:'center'});const r=n.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
   await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
   await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-  await until('current.detail.activity.skills.node.open');
+  await until('!current.detail.activity.skills.node.open');
   assert.equal(await evaluate('current.detail.activity.tools.node.open'),true);
   await evaluate("window.oldActivity=current.detail.activity;location.hash='#/sessions/root-0001'");
   await until('current?.detail?.id==="root-0001" && current.detail.data');
   assert.equal(await evaluate("oldActivity.root.hidden && !oldActivity.root.textContent.includes('src/corrected.py')"),true);
-  assert.equal(await evaluate('current.detail.activity.tools.node.open || current.detail.activity.skills.node.open'),false);
+  assert.equal(await evaluate('current.detail.activity.tools.node.open && current.detail.activity.skills.node.open'),true);
   checks.push('light/dark 360/1366 at 100/150% zoom; logical nesting, no page overflow; touch Skills independent; navigation clears previous invocation data/open state');
   return {checks,layouts};
 };

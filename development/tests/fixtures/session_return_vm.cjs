@@ -18,7 +18,7 @@ const context = vm.createContext({
   },sessionsNav:nav[0],rememberedSession:null,views:new Map(),current:null,heading:element('heading'),
   csrf:'synthetic',archiveHistory:true,hostState:{terminal:false},historyBlocked:()=>false,sessionDetailAvailable:true,
   output:{addEventListener(_,handler){this.click=handler;}},demand:null,
-  show(state){if(state.detail) context.showSessionWorkspace(state.detail);},enterCachedReport(){},scheduleCachedReport(){},firstReport(){},focusReport(){},
+  show(state){if(state.detail) context.showSessionDetail(state.detail);},enterCachedReport(){},scheduleCachedReport(){},firstReport(){},focusReport(){},
   window:{scrollY:250,scrollTo(){}},api(){},
   SessionDetail:{View:class {
     constructor(_,id){this.id=id;this.root={contains:()=>false};this.back={href:'#/sessions'};this.detaches=0;}
@@ -28,8 +28,7 @@ const context = vm.createContext({
   SessionsCatalog:{View:class {configure(){} detach(){} sourceHealth(){}}},
   settingsView:{read(){}},URLSearchParams,ReportView:{syncUnits(){}}
 });
-context.sessionWorkspace={root:{parentNode:context.output},catalog:{select(){},sourceHealth(){},attach(){},detach(){}}};
-vm.runInContext(app.slice(app.indexOf('function visibleCatalog('),app.indexOf('function reportReadable(')),context);
+vm.runInContext(app.slice(app.indexOf('function showSessionDetail('),app.indexOf('function reportReadable(')),context);
 vm.runInContext(fs.readFileSync('src/web/assets/reports.js','utf8'),context);
 const start=app.indexOf('function navigate() {'), end=app.indexOf('\nasync function connect()',start);
 vm.runInContext(app.slice(start,end),context);

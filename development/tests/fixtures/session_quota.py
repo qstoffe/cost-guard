@@ -26,7 +26,8 @@ def configure(runtime, command):
         duration_seconds=604800, reset_at_ms=service.now_ms + 1000, status="available")
     model = replace(weekly, label="Special", scope="model", model_id="special",
                     reference_ccost_capacity=D(100))
-    account = AccountSnapshot(ref, service.now_ms, "GitHub Copilot", plan="Plan", quotas=(monthly, weekly, model))
+    account = AccountSnapshot(ref, service.now_ms, "GitHub Copilot", plan="Plan", quotas=(monthly, weekly, model),
+                              primary_quota_label="weekly")
     periods = tuple(QuotaPeriodProjection(q,
                      None if q is weekly and command == "quota-source" else ComparisonCost(capacity * D(".2"), 1, 1), None)
                     for q in account.quotas)
