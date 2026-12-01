@@ -11,11 +11,11 @@ module.exports = async ({command,evaluate,until,fixture,tab,checks}) => {
     assert.equal(rows.length,count);
     if(count) {
       assert.deepEqual(rows.map(r=>r.medal),['🥇','🥈','🥉'].slice(0,count));
-      assert.ok(rows.every(r=>!r.label.includes('/') && /tok\/s/.test(r.speed)));
+      assert.ok(rows.every(r=>!r.label.includes('/') && r.speed.endsWith(' km/h')));
     }
-    if(count===3) assert.deepEqual(rows.map(r=>r.speed),['300 tok/s','200 tok/s','100 tok/s']);
+    if(count===3) assert.deepEqual(rows.map(r=>r.speed),['1.1K km/h','720 km/h','360 km/h']);
     assert.equal(await evaluate(`document.querySelector('[data-metric="token-rate"] .ai-stat-value').textContent`),
-      count ? `${count===3?200:count===2?250:100} tok/s` : 'No races yet. The podium is polished.');
+      count ? `${count===3?720:count===2?900:360} km/h` : 'No races yet. The podium is polished.');
     assert.equal(await evaluate(`document.querySelectorAll('[data-metric="token-rate"] .ai-stat-rate').length`),0);
     assert.equal(await evaluate(`document.querySelectorAll('.ai-stat-sample').length`),0);
     for(const metric of ['hourly-rate','total-tokens','total-cost','subagent-cost','working-time','average-cost']) {
@@ -27,7 +27,7 @@ module.exports = async ({command,evaluate,until,fixture,tab,checks}) => {
   await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));
     window.__podiumHeading=document.querySelector('[data-metric="token-rate"] h4 button');__podiumHeading.focus();`);
   await until(`!document.getElementById('context-help').hidden`);
-  assert.match(await evaluate(`document.getElementById('context-help').textContent`),/sprinters.*\n\n.*response time/);
+  assert.match(await evaluate(`document.getElementById('context-help').textContent`),/one fictional meter.*3\.6.*km\/h/s);
   await evaluate(`window.__racer=document.querySelector('.ai-stat-racer');current.stats.update(current);`);
   assert.equal(await evaluate(`document.activeElement===__podiumHeading && __racer===document.querySelector('.ai-stat-racer')`),true);
   await evaluate(`window.__modelLabel=document.querySelector('[data-metric="token-rate"] .ai-stat-model');__modelLabel.focus();`);
@@ -40,7 +40,7 @@ module.exports = async ({command,evaluate,until,fixture,tab,checks}) => {
   })()`);
   assert.equal(helpEvidence.text,helpEvidence.prepared,JSON.stringify(helpEvidence));
   await until(`document.getElementById('context-help').textContent.includes('synthetic/model-')`);
-  assert.match(await evaluate(`document.getElementById('context-help').textContent`),/\n\nBy Effort:\n• Default — \d+ tok\/s$/);
+  assert.match(await evaluate(`document.getElementById('context-help').textContent`),/\n\nBy Effort:\n• Default — 1\.1K km\/h$/);
   await evaluate(`current.stats.update(current);`);
   assert.equal(await evaluate(`document.activeElement===__modelLabel`),true);
   await evaluate(`ReportView.setUnit('usd',output)`);

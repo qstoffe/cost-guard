@@ -69,6 +69,6 @@ module.exports = async ({evaluate,checks}) => {
       assert.equal(value,true,key+': '+JSON.stringify(result.firstFailure||result.coldState));
    assert.equal(result.cases,160);
   assert.deepEqual(result.order.map(t=>t.replace(/^[^A-Za-z]+/,'')),[
-      'AI Hourly Rate','Total AI Cost','Subagent Cost','Total Tokens','Token Consumption Rate','AI Working Time','Average Cost per Session','Database Sizes']);
+      'AI Hourly Rate','Total AI Cost','Subagent Cost','Total Tokens','Model Response Speed','AI Working Time','Average Cost per Session','Database Sizes']);
     checks.push('thirteen stable shells: cold/new-scope Loading, whole same-scope retained cards, no N/A; quiet polls, ready commit, truthful failure, token unit independence');
 };

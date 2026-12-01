@@ -199,7 +199,7 @@ class ModelStandingsTests(unittest.TestCase):
         self.assertEqual(1, len(metrics['token-rate'].podium))
         rows = dto['token-rate']['podium']
         self.assertEqual(['Claude Sonnet 5.5'], [r['label'] for r in rows])
-        self.assertEqual('claude-agent/Claude Sonnet 5.5\n\nBy Effort:\n• Default — 10 tok/s',
+        self.assertEqual('claude-agent/Claude Sonnet 5.5\n\nBy Effort:\n• Default — 36 km/h',
                          rows[0]['model_help'])
         self.assertNotIn('synthetic-location', str(rows), 'source scope must stay private')
 

@@ -6,12 +6,18 @@
 const AIStatsView = (() => {
   const idleRateHelp = 'CCost for calls with measured execution ÷ their measured hours in this period. ' +
     'Overlapping work counts once. Individual models can have higher or lower hourly rates.';
+  const responseSpeedHelp = 'Fuelled by tokens, racing against time.\n\n' +
+    'One generated token, including reasoning, equals one fictional meter. ' +
+    'Generated tokens ÷ sampled response seconds × 3.6 gives approximate fictional km/h. ' +
+    'The clock includes provider waits, in-call context/cache processing and network latency, ' +
+    'but excludes separate local tool execution and waits. It measures more than streaming alone ' +
+    'and less than a full prompt.';
   const definitions = [
     ['hourly-rate', '💸', 'AI Hourly Rate', idleRateHelp],
     ['total-cost', '💰', 'Total AI Cost', 'Total reference cost in the selected period.'],
     ['subagent-cost', '🦾', 'Subagent Cost', 'Reference cost of subagent work in the selected period.'],
     ['total-tokens', '🍿', 'Total Tokens', 'The robots have eaten the entire context buffet.'],
-    ['token-rate', '🍽️', 'Token Consumption Rate', 'The silicon sprinters are racing for snacks.'],
+    ['token-rate', '🏎️', 'Model Response Speed', responseSpeedHelp],
     ['working-time', '⏱️', 'AI Working Time', 'Time on the robot clock.\n\nOverlapping calls share the same clock time.'],
     ['average-cost', '📊', 'Average Cost per Session', 'Average reference cost per session in the selected period.'],
     ['expensive-session', '🏆', 'Most Expensive Session', 'Session with the highest reference cost in the selected period.'],

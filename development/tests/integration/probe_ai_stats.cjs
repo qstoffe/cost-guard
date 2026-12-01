@@ -108,6 +108,16 @@ async function main() {
        return;
      }
      await require('./probe_ai_stats_podium.cjs')({command,evaluate,until,fixture,tab,checks});
+     const ax=await command('Accessibility.getFullAXTree',{},tab);
+     for(const name of ['AI Hourly Rate','Total AI Cost','Subagent Cost','Total Tokens','Model Response Speed','AI Working Time','Average Cost per Session',
+       'Most Expensive Session','Longest Session','Busiest Day','Night Owl','Coding Streak','Peak Parallel Sessions'])
+       assert.ok(ax.nodes.some(node=>node.name?.value===name),name);
+     checks.push('all thirteen metric titles in the accessibility tree');
+     if(process.argv.includes('--podiums')) {
+       assert.deepEqual(errors,[]);
+       evidence={outcome:'PASS',checks,runtimeErrors:errors};
+       return;
+     }
     await require('./probe_ai_stats_states.cjs')({command,evaluate,until,fixture,tab,contrasts,states,checks});
     await require('./probe_ai_stats_rate_help.cjs')({command,evaluate,until,fixture,tab,checks});
     await require('./probe_ai_stats_layout.cjs')({command,evaluate,until,tab,textLayouts,checks});
@@ -137,10 +147,6 @@ async function main() {
     await evaluate(`selectStats(current,'all')`);
     await until(`!current.loading && current.result?.view.ai_stats.some(r=>r.period==='all')`);
     checks.push('period and unit changes reuse scope without acquisition; lazy All time completes');
-    const ax=await command('Accessibility.getFullAXTree',{},tab);
-    for(const name of ['AI Hourly Rate','Total AI Cost','Subagent Cost','Total Tokens','Token Consumption Rate','AI Working Time','Average Cost per Session',
-      'Most Expensive Session','Longest Session','Busiest Day','Night Owl','Coding Streak','Peak Parallel Sessions'])
-      assert.ok(ax.nodes.some(node=>node.name?.value===name));
     await evaluate(`document.activeElement.blur();document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));
       document.querySelectorAll('.ai-stat h4 button')[0].focus()`);
     await until(`!document.getElementById('context-help')?.hidden`);
@@ -171,7 +177,7 @@ async function main() {
     await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]},tab);
     await until(`current.period==='30-days'`);
     await command('Emulation.setTouchEmulationEnabled',{enabled:false},tab);
-    checks.push('all thirteen AX names, intrinsic title help, Tab/Shift-Tab traversal, Enter/Space activation, emulated touch period activation, Escape');
+    checks.push('intrinsic title help, Tab/Shift-Tab traversal, Enter/Space activation, emulated touch period activation, Escape');
     await fixture('stats-hold-all');
     await evaluate(`selectStats(current,'all'); void acquire(current)`);
     await until(`current.loading && !!current.active`);

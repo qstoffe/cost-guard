@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from src.analysis.cache import dependency_signature
 from src.analysis.timezones import calendar_periods
+from src.application.ai_stats import refresh_response_speed
 from src.cache.web_archive import ArchiveFact, REPORT_CHECKPOINTS
 from src.pricing.catalog import PricingCatalog
 from src.reports import ReportKind
@@ -157,6 +158,10 @@ class HistoryReports:
             stats['view']['history_progress'][period].update(complete=False, restored=True)
             mix['view']['history_progress'].update(complete=False, restored=True)
             mix['view']['token_mix_period'].setdefault('coverage', 'partial')
+            for row in stats['view'].get('ai_stats', ()):
+                for metric in row.get('metrics', ()):
+                    if metric.get('metric') == 'token-rate':
+                        refresh_response_speed(metric)
         except (AttributeError, KeyError, TypeError):
             return None
         return {(ReportKind.AI_STATS.value, period): stats, (ReportKind.TOKEN_MIX.value, period): mix}

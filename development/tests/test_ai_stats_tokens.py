@@ -144,7 +144,7 @@ class ResponsePodiumTests(unittest.TestCase):
         return StatsRoot('root', 'Root', tuple(c.entry for c in calls),
                          ((self.NOW - HOUR_MS, HOUR_MS, False),), responses=tuple(calls))
 
-    def test_headline_includes_non_medal_models_and_short_playful_title_copy(self):
+    def test_headline_includes_non_medal_models_and_explains_the_observed_speed(self):
         calls = (self.call('a', 80, 1000, model='a'), self.call('b', 180, 1000, model='b'),
                  self.call('c', 280, 1000, model='c'), self.call('d', 380, 10000, model='d'))
 
@@ -153,19 +153,12 @@ class ResponsePodiumTests(unittest.TestCase):
         # Includes reasoning once: (100 + 200 + 300 + 400) / (1 + 1 + 1 + 10).
         self.assertEqual(Decimal(1000) / 13, metrics['token-rate'].value)
         self.assertEqual(['c', 'b', 'a'], [r.model for r in metrics['token-rate'].podium])
-        self.assertEqual('76.9 tok/s', dto['token-rate']['display']['value'])
+        self.assertEqual('277 km/h', dto['token-rate']['display']['value'])
         help_text = dto['token-rate']['display']['response_help']
-        shipped_help = ('Approximate output tokens per second across sampled model responses. '
-            'Output (including reasoning once) ÷ summed response seconds; up to 32 sampled calls per model across efforts. '
-            'Client-observed response round trip includes network, queueing and time to first token, not just decoding. '
-            'Local tool execution is excluded. Newest eight plus identity-spread historical samples; '
-            'small samples and historical-window selection are best effort.')
-        self.assertEqual(436, len(shipped_help))
-        self.assertLess(len(help_text), len(shipped_help) / 2)
-        opening, explanation = help_text.split('\n\n')
-        self.assertEqual('The silicon sprinters are racing for snacks.', opening)
-        self.assertLessEqual(explanation.count('.'), 2)
-        self.assertNotRegex(help_text, r'32|identity|queueing|first token|lifecycle')
+        for concept in ('fictional meter', 'reasoning', 'sampled', '3.6', 'provider waits',
+                        'context/cache', 'network latency', 'excludes separate local tool',
+                        'streaming', 'full prompt'):
+            self.assertIn(concept, help_text)
 
     def test_weighted_output_oracle_parallel_models_efforts_ties_and_invalid_calls(self):
         calls = (self.call('a1', 80, 1000), self.call('a2', 880, 9000),
@@ -204,17 +197,24 @@ class ResponsePodiumTests(unittest.TestCase):
     def test_very_slow_positive_response_never_rounds_to_a_false_zero(self):
         call = self.call('slow', 1, HOUR_MS)
         _, dto = calculate((self.root((call,)),), self.NOW)
-        self.assertEqual('<0.1 tok/s', dto['token-rate']['podium'][0]['speed'])
+        self.assertEqual('<1 km/h', dto['token-rate']['podium'][0]['speed'])
 
     def test_completion_periods_clone_and_step_precedence_do_not_leak(self):
-        old, recent = self.call('old', 80, 1000, age=40 * DAY_MS), self.call('recent', 180, 1000)
+        old, recent = self.call('old', 124, 1000, age=40 * DAY_MS), self.call('recent', 36, 1000)
         stepped = replace(recent, entry=replace(recent.entry, step_part_id='step'))
         clone = replace(stepped, entry=replace(stepped.entry, session_id='clone'))
         root = self.root((old, recent, stepped, stepped, clone))
         for period in ('today', '7-days', '30-days', 'month', 'all'):
-            metrics, _ = calculate((root,), self.NOW, period)
+            metrics, dto = calculate((root,), self.NOW, period)
             expected = 2 if period == 'all' else 1
             self.assertEqual(expected, metrics['token-rate'].podium[0].sampled_calls)
+            # 56 generated tokens in the recent second; 200 in the two All-time seconds.
+            speed = '360 km/h' if period == 'all' else '202 km/h'
+            card = dto['token-rate']
+            racer, = card['podium']
+            self.assertEqual(speed, card['display']['value'])
+            self.assertEqual(speed, racer['speed'])
+            self.assertEqual(f'route/a\n\nBy Effort:\n• Default — {speed}', racer['model_help'])
 
     def test_clone_with_missing_timing_cannot_erase_usable_physical_response(self):
         original = self.call('response', 80, 1000, sid='z-root')
