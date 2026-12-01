@@ -151,18 +151,10 @@ async function main() {
                }
                await command('Emulation.setDeviceMetricsOverride', {width:1366, height:900, deviceScaleFactor:1, mobile:false}, sessionId);
                await evaluate("archiveHistory=true; location.hash='#/sessions/root-0000'");
-               await until('document.querySelector(".session-workspace-panel input[type=search]")');
-               const sidebar = await evaluate(`(() => {
-                 const panel=document.querySelector('.session-workspace-panel'), input=panel.querySelector('input[type=search]');
-                 const label=input.labels[0], range=document.createRange();
-                 range.selectNodeContents(label.firstChild);
-                 const text=range.getBoundingClientRect(), field=input.getBoundingClientRect();
-                 return {name:range.toString().trim(), stacked:text.height > 0 && text.bottom <= field.top,
-                   beforePeriods:field.height > 0 && field.bottom <= panel.querySelector('[aria-label="Sessions period"]').getBoundingClientRect().top};
-               })()`);
-               assert.deepEqual(sidebar, {name:'Search sessions', stacked:true, beforePeriods:true});
+               await until('current?.detail?.data');
+               assert.equal(await evaluate(`document.querySelector('#result .sessions-catalog, #result input[type=search]')`),null);
                assert.deepEqual(errors, []);
-               evidence = {outcome:'PASS', browser:version.product, layouts, sidebar};
+               evidence = {outcome:'PASS', browser:version.product, layouts};
                return;
              }
              if (mode === '--running-pager') {
@@ -546,8 +538,8 @@ async function main() {
     await until('current?.detail?.data?.total === 1001');
     assert.equal(await evaluate('location.hash'),'#/sessions/root-0000');
     assert.equal(await evaluate('document.querySelectorAll("#result tbody tr").length'),1001);
-    assert.equal(await evaluate('document.querySelectorAll("#result th").length'),10);
-    assert.equal(await evaluate('document.querySelectorAll("#result tfoot td").length'),10);
+    assert.equal(await evaluate('document.querySelectorAll("#result th").length'),9);
+    assert.equal(await evaluate('document.querySelectorAll("#result tfoot td").length'),9);
     assert.match(await evaluate('document.querySelector("#result h1").textContent'),/Synthetic 0000/);
     assert.match(await evaluate('document.querySelector("#result").textContent'),/Session ID: root-0000/);
      for(const theme of ['classic','light','dark']) for(const width of [1920,1366,800,360]) {
@@ -562,7 +554,7 @@ async function main() {
        assert.equal(layout.innerVertical,true); assert.equal(layout.numericFit,true); assert.equal(new Set(layout.runningColors).size,1);
       assert.notEqual(layout.runningColors[0],layout.foreground); layouts.push({route:'detail',theme,width,...layout});
     }
-    checks.push('1001-unpaged-chronological-prompts-ten-columns-themes');
+    checks.push('1001-unpaged-chronological-prompts-nine-columns-themes');
     const selection=await evaluate(`(() => {const target=document.querySelectorAll('tbody tr')[500].querySelector('.session-preview');target.focus();window.scrollTo(0,target.getBoundingClientRect().top+scrollY-100);
       const range=document.createRange();range.selectNodeContents(target);getSelection().removeAllRanges();getSelection().addRange(range);window.retainedNode=target;return {text:getSelection().toString(),top:target.getBoundingClientRect().top};})()`);
     await fixture('end'); await until('current.detail.data.total === 1002');

@@ -200,8 +200,8 @@ async function main() {
       return a.button.disabled && a.spinner.getBoundingClientRect().width>0 &&
         getComputedStyle(a.spinner).animationName!=='none' && a.notice.textContent.includes('Preparing');})()`),true);
     await fixture('publish-quota'); await evaluate('current.detail.catchUp()');
-    await until(()=>evaluate(`current.detail.quotaUsage.grid.textContent.includes('17%') &&
-      !current.detail.quotaUsage.feedback.querySelector('.metric-spinner')`),'late quota cards');
+    await until(()=>evaluate(`current.detail.quotaUsage.root.querySelector('li')?.textContent==='Late subscription · Weekly — 17%' &&
+      !current.detail.quotaUsage.feedback.querySelector('.metric-spinner')`),'late primary quota');
     assert.equal(await evaluate('current.detail.exporter.button.disabled'),true);
     await until(async()=>{try{await fs.access(path.join(downloads,filename));return true;}catch{return false;}}, 'download');
     const original = await fs.readFile(path.join(downloads,filename));

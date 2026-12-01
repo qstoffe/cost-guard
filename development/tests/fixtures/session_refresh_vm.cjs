@@ -119,14 +119,14 @@ module.exports = async ({vm, context, Node, input, document, delays}) => {
   const recovered = context.qualification;
   new Node('main').append(recovered.root); recovered.attached = true;
   await recovered.poll();
-  const revision = recovered.data.revision, footerNode = recovered.footer.children[4].firstChild;
+  const revision = recovered.data.revision, footerNode = recovered.footer.children[2].firstChild;
   const spinner = require('./pending_value.cjs')(footerNode, 'session total calls');
   response.value_authority = qualified;
   await recovered.poll();
   assert.equal(recovered.data.revision, revision, 'authority recovery does not need a table revision');
-  assert.equal(recovered.footer.children[4].firstChild, footerNode);
+  assert.equal(recovered.footer.children[2].firstChild, footerNode);
   assert.equal(footerNode.textContent, String(response.result.view.prompt_blocks[0].total_calls));
   assert.equal(spinner.parentNode, null);
-  assert.ok(!recovered.footer.children[9].querySelector('.metric-spinner'));
+  assert.ok(!recovered.footer.children[8].querySelector('.metric-spinner'));
   recovered.detach();
 };

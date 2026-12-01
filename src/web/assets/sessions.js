@@ -26,8 +26,8 @@ const SessionsCatalog = (() => {
     return '#/sessions?' + params;
   }
   class View {
-    constructor(api, {archive = false, compact = false, setDestination = null} = {}) {
-      Object.assign(this, {api, archive, compact, setDestination, token: null, data: null,
+    constructor(api, {archive = false} = {}) {
+      Object.assign(this, {api, archive, token: null, data: null,
         attached: false, busy: false, generation: 0, navigationSequence: Date.now()});
       this.root = el('div', undefined, 'sessions-catalog'); this.root.setAttribute('aria-label', 'Sessions catalog');
       this.status = el('p', undefined, 'sessions-action-status'); this.status.setAttribute('role', 'status');
@@ -48,10 +48,9 @@ const SessionsCatalog = (() => {
       });
       const pan = el('div', undefined, 'sessions-table-pan'); pan.tabIndex = 0;
       pan.setAttribute('role', 'region'); pan.setAttribute('aria-label', 'Sessions');
-      const table = el('table', undefined, 'sessions-table session-catalog-table');
-      if (!compact) table.classList.add('session-catalog-full');
+      const table = el('table', undefined, 'sessions-table session-catalog-table session-catalog-full');
       const head = el('thead'), header = el('tr'); this.headers = [];
-      for (const [key, name, help] of (compact ? columns.slice(0, 2) : columns)) {
+      for (const [key, name, help] of columns) {
         const th = el('th'), button = el('button', name); th.scope = 'col';
         const label = ContextHelp.heading(button, help + (key === 'activity' ? '' :
           '\nRunning sessions appear first, newest prompt start first.'), key === 'ctx');
@@ -87,11 +86,7 @@ const SessionsCatalog = (() => {
           }, 250);
         });
       }
-      if (compact && this.search) {
-        const label = el('label', 'Search sessions', 'sessions-catalog-search');
-        label.append(this.search);
-        this.root.append(label, this.periods);
-      } else if (this.search) {
+      if (this.search) {
         const toolbar = el('div', undefined, 'sessions-catalog-toolbar');
         this.search.placeholder = 'Search sessions';
         this.search.setAttribute('aria-label', 'Search sessions');
@@ -111,24 +106,17 @@ const SessionsCatalog = (() => {
       return button;
     }
     navigateTo(target, button = null, kind = null) {
-      if (target === (this.compact ? this.compactDestination : location.hash)) return;
-      if (!this.compact && kind === 'page' && this.offset === 0 && this.data?.offset === 0 && !this.operation &&
+      if (target === location.hash) return;
+      if (kind === 'page' && this.offset === 0 && this.data?.offset === 0 && !this.operation &&
           (this.data.order_state === 'verified' || this.data.candidate_navigation)) {
         // Back must name the actual page being left, not ask for a cold latest.
         history.replaceState(history.state, '', this.rememberedDestination());
       }
       this.userAction = {destination: target, button, kind, started: performance.now()};
-      if (this.compact) {
-        this.canonicalize(target);
-        this.configure(new URLSearchParams(target.split('?')[1]));
-        this.poll();
-      } else location.hash = target;
+      location.hash = target;
     }
     canonicalize(target) {
-      if (this.compact) {
-        this.compactDestination = target;
-        this.setDestination(target);
-      } else history.replaceState(history.state, '', target);
+      history.replaceState(history.state, '', target);
     }
     clearStatus() {
       ReportView.text(this.statusTask, '');
@@ -150,8 +138,7 @@ const SessionsCatalog = (() => {
         }
         return;
       }
-      const action = this.userAction?.destination === (this.compact ? this.compactDestination : location.hash) ?
-        this.userAction : null;
+      const action = this.userAction?.destination === location.hash ? this.userAction : null;
       this.userAction = null;
       if (this.operation?.navigation) this.cancelledNavigation = this.operation.navigation;
       this.actionFocus = null; this.retire();
@@ -202,17 +189,6 @@ const SessionsCatalog = (() => {
     }
     sectionDestination() { return this.data?.offset ? this.rememberedDestination() : this.firstPageDestination(); }
     firstPageDestination() { return destination(0, null, this.sort, this.direction, this.period, this.query); }
-    select(id, route) {
-      this.selectedId = id;
-      this.compactDestination = route;
-      this.configure(new URLSearchParams(route.split('?')[1]));
-      for (const row of this.body.children) this.markSelected(row);
-    }
-    markSelected(row) {
-      if (!this.compact) return;
-      if (row.dataset.id === this.selectedId) row.name.setAttribute('aria-current', 'page');
-      else row.name.removeAttribute('aria-current');
-    }
     attach(parent) {
       if (this.root.parentNode !== parent) parent.replaceChildren(this.root);
       if (!this.attached) {
@@ -658,14 +634,13 @@ const SessionsCatalog = (() => {
             row.name.focus?.({preventScroll: true});
             ContextHelp.dismiss(row.name);
           };
-          row.metrics = this.compact ? [] : Array.from({length: 5}, () => el('span'));
+          row.metrics = Array.from({length: 5}, () => el('span'));
           const cells = [row.activity, row.name, ...row.metrics];
           row.replaceChildren(...cells.map(content => { const td = el('td'); td.append(typeof content === 'object' ? content : el('span', content)); return td; }));
           row.name.parentNode.insertBefore(row.statusIcon, row.name);
           row.activity.after(row.finalizationMarker);
         }
         this.activity(row);
-        this.markSelected(row);
         ReportView.text(row.titleNode, value.title);
         const model = (value.model !== 'N/A' && value.model) || value.selected_display_model;
         const amounts = [

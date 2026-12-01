@@ -106,7 +106,7 @@ def main():
                 result['quota_state'] = 'ready' if quota_ready.is_set() else 'pending'
                 result['quota_usage'] = {'scope': 'fixture', 'accounts': [{
                     'observation': {'id': 'test', 'label': 'Late subscription', 'provider_id': 'test'},
-                    'quotas': [{'id': 'weekly', 'label': 'weekly', 'contribution': 'positive', 'percent': '17%'}]
+                    'quotas': [{'id': 'weekly', 'label': 'weekly', 'primary': True, 'contribution': 'positive', 'percent': '17%'}]
                 }]} if quota_ready.is_set() else None
             return result
         host.live.details.page = quota_page

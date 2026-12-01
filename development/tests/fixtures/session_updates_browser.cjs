@@ -16,7 +16,7 @@ module.exports = async ({evaluate,until,fixture,command,targetId}) => {
         c.rows.some(r=>r.prompt.in_progress)))window.watchAt=Date.now();
       liveCallback(hints);};`);
   const event=await fixture('detail-update');
-  await until(`detail.data.total===2 && detail.body.lastChild.classList.contains('session-running')`,10000);
+  await until(`detail.data?.total===2 && detail.body.lastChild.classList.contains('session-running')`,10000);
   await until(`Number.isFinite(window.watchAt)`);
   const metrics=await fixture('detail-metrics');
   const paint=await evaluate(`paints.find(p=>p.total===2).at`);
@@ -30,13 +30,13 @@ module.exports = async ({evaluate,until,fixture,command,targetId}) => {
     canonical_paint_ms:paint});
   await fixture('detail-telemetry');
   await until(`!detail.body.lastChild.classList.contains('session-running') &&
-    detail.body.lastChild.cells[9].textContent==='?'`);
+    detail.body.lastChild.querySelector('.session-history-mix').textContent==='?'`);
   assert.equal(await evaluate(`Number(detail.data.result.view.prompt_blocks[0].rows.at(-1).ccost)>0`),true);
-  await evaluate(`detail.body.lastChild.cells[9].firstChild.focus()`);
+  await evaluate(`detail.body.lastChild.querySelector('.session-history-mix').firstChild.focus()`);
   assert.match(await evaluate(`document.getElementById('context-help').textContent`),/known priced portion/);
   await evaluate(`document.activeElement.blur()`);
   await fixture('detail-telemetry-recover');
-  await until(`/^\\d+\\/\\d+\\/\\d+\\/\\d+$/.test(detail.body.lastChild.cells[9].textContent)`);
+  await until(`/^\\d+\\/\\d+\\/\\d+\\/\\d+$/.test(detail.body.lastChild.querySelector('.session-history-mix').textContent)`);
   assert.equal(await evaluate(`detail.data.result.view.prompt_blocks[0].rows.at(-1).token_mix_percent.reduce((a,b)=>a+b)===100`),true);
   checks.push('native running arrival and terminal update; positive CCost/missing cache-write counter explains ?; explicit zero telemetry recovers numeric 100% mix automatically');
   await fixture('detail-update');
@@ -63,7 +63,7 @@ module.exports = async ({evaluate,until,fixture,command,targetId}) => {
     detail.body.lastChild===retainedRunning && retainedRunning.classList.contains('session-running') &&
     detail.status.hidden && detail.activityAnnouncement.getAttribute('role')==='status' &&
     /Checking any running prompts/.test(detail.activityAnnouncement.textContent) &&
-    detail.activityFeedback.firstChild.firstChild.colSpan===10 && !detail.activityFeedback.querySelector('button,a,[tabindex]')`),true);
+    detail.activityFeedback.firstChild.firstChild.colSpan===9 && !detail.activityFeedback.querySelector('button,a,[tabindex]')`),true);
   await fixture('detail-release');
   await until(`detail.data.total===13 && !detail.activityFeedback.firstChild`,10000);
   const caughtUp=await fixture('detail-metrics');

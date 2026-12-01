@@ -51,7 +51,7 @@ module.exports = async ({evaluate,until,fixture,command,checks,layouts}) => {
         assert.match(text,/Claude Sonnet 5.5 · Low/);
         assert.doesNotMatch(text,/Session Models:|N\/A — N\/A|Recorded selection|Catalog modelID|contribution proof/);
       }
-      const cost=await help('.session-history-table tbody tr td:nth-child(4) span','focus');
+      const cost=await help('.session-history-table tbody tr .session-history-ccost span','focus');
       assert.match(cost,/No model usage recorded/);
       assert.doesNotMatch(cost,/N\/A — N\/A|Recorded selection/);
       layouts.push({width,unit,interactions:['hover','focus','touch'],surface:'two quick aborts'});

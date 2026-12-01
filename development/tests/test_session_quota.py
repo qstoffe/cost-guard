@@ -306,6 +306,7 @@ class SessionQuotaTests(unittest.TestCase):
         card, = self.usage(evidence, replace(accounts, accounts=(item,)))["accounts"]
 
         self.assertEqual(["~214.3%", "~150%"], [q["percent"] for q in card["quotas"]])
+        self.assertEqual(["Weekly"], [q["label"] for q in card["quotas"] if q["primary"]])
         split = card["session_breakdown"]
         self.assertEqual("Weekly", split["label"])
         main, *children = split["rows"]

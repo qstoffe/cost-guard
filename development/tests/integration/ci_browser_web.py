@@ -101,6 +101,29 @@ def check_extended_browser(browser, evidence):
     evidence['extended_browser'] = dict(selection=selected, outcome='PASS')
 
 
+def check_prompt_model_help(page, row):
+    from playwright.sync_api import expect
+
+    model = row.locator(".session-history-model .help-value")
+    tooltip = page.get_by_role("tooltip")
+    model.hover()
+    expect(tooltip).to_contain_text("Reasoning effort: Default")
+    expect(model).to_have_attribute("aria-describedby", "context-help")
+    page.keyboard.press("Escape")
+    expect(tooltip).to_be_hidden()
+
+    # Escape suppresses the same target until the reader leaves. Start a
+    # separate keyboard journey at the preceding prompt preview.
+    page.mouse.move(0, 0)
+    row.locator(".session-preview").focus()
+    page.keyboard.press("Tab")
+    expect(model).to_be_focused()
+    expect(tooltip).to_contain_text("Reasoning effort: Default")
+    expect(model).to_have_attribute("aria-describedby", "context-help")
+    page.keyboard.press("Escape")
+    expect(tooltip).to_be_hidden()
+
+
 def main():
     hosted_only()
     evidence = dict(outcome="NOT RUN", checks=[], limitations=["Chromium headless only; no screen-reader, physical input or system-browser proof"])
@@ -188,11 +211,15 @@ def main():
                 expect(page.locator("#result")).to_contain_text("<script>PRIVATE_TEXT</script>")
                 assert page.locator("#result script").count() == 0
                 assert history.locator("th").all_text_contents() == [
-                    "Prompt", "Model", "Effort", "CCost", "Calls", "Duration", "Ictx", "Ictx CCost", "Extra CCost", "Token Mix %"]
-                assert history.locator("tfoot td").count() == 10
+                    "Prompt", "Model", "Calls", "Duration", "Ictx", "CCost", "Ictx CCost", "Extra CCost", "Token Mix %"]
+                assert history.locator("tfoot td").count() == 9
+                assert page.locator("#result h2").all_text_contents() == ["Session overview", "Prompt history", "Tools and Skills"]
+                assert page.locator(".sessions-catalog, .session-workspace-panel").count() == 0
+                expect(page.locator(".session-detail-overview").get_by_role("heading", name="Quota Usage")).to_be_visible()
+                check_prompt_model_help(page, history.locator("tbody tr").first)
                 expect(page.locator("#result")).to_contain_text("Session ID: root")
                 assert not page.locator(".toolbar").is_visible()
-                evidence["checks"].append("live complete ten-column session history and canonical footer; hostile title remains literal text")
+                evidence["checks"].append("standalone Detail, ordered sections, quota in overview, nine history columns and footer, Model effort help; hostile title stays literal")
                 page.set_viewport_size({"width": 360, "height": 844})
                 page.keyboard.press('Tab')
                 page.locator("#skip").focus()

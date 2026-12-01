@@ -10,7 +10,6 @@ const heading = document.getElementById('heading');
 const views = new Map(); // Bounded page-memory only; never browser storage/history payloads.
 const sessionsNav = document.querySelector('nav a[href="#/sessions"]');
 let rememberedSession = null;
-let sessionWorkspace = null;
 let csrf = null;
 let current = null;
 let liveConnection = null;
@@ -43,42 +42,12 @@ function archiveReadable() {
 function historyBlocked() {
   return hostState.terminal || (hostState.sourceBlocked && !archiveHistory);
 }
-function visibleCatalog(state = current) {
-  return state?.detail ? sessionWorkspace?.catalog : state?.catalog;
-}
-
-function showSessionWorkspace(detail) {
-  if (!sessionWorkspace) {
-    const root = ReportView.element('div', undefined, 'session-workspace');
-    const panel = ReportView.element('details', undefined, 'session-workspace-panel');
-    panel.open = window.matchMedia('(min-width: 58rem)').matches;
-    const catalogMount = ReportView.element('div');
-    panel.append(ReportView.element('summary', 'Sessions'), catalogMount);
-    const detailMount = ReportView.element('div', undefined, 'session-workspace-detail');
-    root.append(panel, detailMount);
-    const catalog = new SessionsCatalog.View(api, {archive: archiveHistory, compact: true,
-      setDestination: list => {
-        if (!current?.detail) return;
-        history.replaceState({...history.state, sessionsReturn: {detail: location.hash, list}}, '');
-        current.detail.returnTo(list);
-      }});
-    sessionWorkspace = {root, catalogMount, detailMount, catalog};
-  }
-  const {root, catalogMount, detailMount, catalog} = sessionWorkspace;
+function showSessionDetail(detail) {
   const origin = history.state?.sessionsReturn;
   const list = origin?.detail === location.hash ? origin.list : '#/sessions';
   detail.returnTo(list);
-  if (root.parentNode !== output) output.replaceChildren(root);
-  catalog.select(detail.id, list);
-  ReportView.syncUnits(catalog.root);
-  if (!historyBlocked()) {
-    catalog.sourceHealth(hostState.sourceBlocked || hostState.sourceOutage, false);
-    catalog.attach(catalogMount);
-    detail.attach(detailMount);
-  } else {
-    if (catalog.root.parentNode !== catalogMount) catalogMount.replaceChildren(catalog.root);
-    if (detail.root.parentNode !== detailMount) detailMount.replaceChildren(detail.root);
-  }
+  if (!historyBlocked()) detail.attach(output);
+  else if (detail.root.parentNode !== output) output.replaceChildren(detail.root);
 }
 function reportReadable(state) {
   return hostState.writable || (automaticHistory(state) && archiveReadable());
@@ -164,7 +133,7 @@ function reconcileForeground(hiddenOrRecovery) {
   if (!current || !csrf || document.hidden || hostState.terminal) return;
   const state = current;
   const activated = performance.now();
-  visibleCatalog(state)?.catchUp(activated, hiddenOrRecovery);
+  state.catalog?.catchUp(activated, hiddenOrRecovery);
   if (!historyBlocked()) state.detail?.catchUp(activated, hiddenOrRecovery);
   state.accountTimeline?.catchUp();
   if (!historical(state) || !reportReadable(state)) return;
@@ -318,7 +287,6 @@ function connectionStatus(message, state = {}) {
       view.accountTimeline?.invalidate();
     }
   }
-  sessionWorkspace?.catalog.sourceHealth(blocked || hostState.sourceBlocked || hostState.sourceOutage, blocked);
   document.getElementById('scope-controls').inert = !hostState.writable;
   if (current) show(current);
   if (!wasWritable && hostState.writable || !couldReadHistory && archiveReadable()) {
@@ -472,7 +440,7 @@ function show(state) {
   }
   if (state.detail) {
     ReportView.syncUnits(state.detail.root);
-    showSessionWorkspace(state.detail);
+    showSessionDetail(state.detail);
   } else if (state.catalog) {
     ReportView.syncUnits(state.catalog.root);
     if (!historyBlocked()) state.catalog.attach(output);
@@ -807,7 +775,6 @@ function navigate() {
   current = views.get(key);
   if (current !== previous) {
     previous?.catalog?.detach();
-    if (!match && previous?.detail) sessionWorkspace?.catalog.detach();
     previous?.accountTimeline?.active(false);
     if (previous?.stats) ReportLoading.endHistorySelection(previous.stats);
     if (previous?.tokenMix) ReportLoading.endHistorySelection(previous.tokenMix);
@@ -901,7 +868,7 @@ async function connect() {
           current.stats.refreshDatabaseSizes();
         miniWatch?.update(liveValue);
          if (reconnected) reconcileForeground(true);
-          const catalog = visibleCatalog(), sessionsPeriod = catalog?.period;
+          const catalog = current?.catalog, sessionsPeriod = catalog?.period;
           catalog?.wake(sessionsCache ? `sessions:${sessionsPeriod}:${
            sessionsCache.periods?.[sessionsPeriod] ?? sessionsCache.revision}` :
           historyHints?.catalog_hint ?? value?.catalog_hint);
@@ -940,14 +907,14 @@ refresh.addEventListener('click', () => {
 });
 output.addEventListener('click', event => {
   const link = event.target.closest?.('a.session-name');
-  const catalog = visibleCatalog();
+  const catalog = current?.catalog;
   if (!catalog || !link || event.defaultPrevented || event.button !== 0 ||
       event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || link.target || link.hasAttribute('download')) return;
   const detail = link.getAttribute('href');
   if (!/^#\/sessions\/[A-Za-z0-9_-]{1,200}$/.test(detail)) return;
   event.preventDefault();
   if (detail === location.hash) return;
-  const list = catalog.compact ? catalog.compactDestination : catalog.rememberedDestination();
+  const list = catalog.rememberedDestination();
   history.pushState({sessionsReturn: {detail, list}}, '', detail);
   navigate(); // pushState does not emit hashchange; native Back/Forward still does.
 });
@@ -991,7 +958,7 @@ if (sessionsNav) {
 window.addEventListener('offline', () => connectionStatus('OFFLINE — last observation retained, not live. Check the connection and reload to retry.', {kind: 'offline', writable: false}));
 window.addEventListener('online', () => liveConnection?.resync(true));
 document.addEventListener('visibilitychange', () => {
-  visibleCatalog()?.interest();
+  current?.catalog?.interest();
   current?.accountTimeline?.active(!document.hidden && !!csrf && (hostState.writable || archiveReadable()));
   if (document.hidden) { needsForegroundRead = true; wasHidden = true; }
   else activateForeground();

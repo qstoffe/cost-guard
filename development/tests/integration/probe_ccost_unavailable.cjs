@@ -91,8 +91,8 @@ module.exports = async function({command,evaluate,until,owner,mini,checks,layout
     window.ccostDetail=new SessionDetail.View(()=>Promise.resolve(),'root');
     ccostDetail.update({revision:'absent',state:'observed',result:{observed_at_ms:Date.now(),view:liveValue.probe_ccost_unavailable.absent.probe_detail}});
     document.body.append(ccostSessions.root,ccostDetail.root);})()`);
-  for(const selector of ['.sessions-catalog tbody td:nth-child(4) .help-value','.session-detail tbody td:nth-child(4) .help-value',
-      '.session-detail tfoot td:nth-child(4) .help-value']) {
+  for(const selector of ['.sessions-catalog tbody td:nth-child(4) .help-value','.session-detail tbody .session-history-ccost .help-value',
+      '.session-detail tfoot .session-history-ccost .help-value']) {
     assert.match(await focus(owner,selector),/Claude Sonnet 4 has no listed/);
     assert.equal(await evaluate(owner,`document.querySelector(${JSON.stringify(selector)}).textContent`),'N/A');
   }
@@ -105,7 +105,7 @@ module.exports = async function({command,evaluate,until,owner,mini,checks,layout
    assert.equal(catalogRefresh.same,true);assert.equal(catalogRefresh.focused,true);assert.equal(catalogRefresh.open,true);
    assert.match(catalogRefresh.text,/price data cannot currently be checked/);
   await evaluate(owner,`document.activeElement.blur();ccostDetail.update({revision:'catalog',state:'history_retained',result:{observed_at_ms:Date.now(),view:liveValue.probe_ccost_unavailable.catalog.probe_detail}})`);
-  assert.match(await focus(owner,'.session-detail tbody td:nth-child(4) .help-value'),/price data cannot currently be checked/);
+  assert.match(await focus(owner,'.session-detail tbody .session-history-ccost .help-value'),/price data cannot currently be checked/);
    await evaluate(owner,`document.activeElement.blur();ccostSessions.root.remove();ccostDetail.root.remove()`);
    await command('Emulation.setFocusEmulationEnabled',{enabled:false},owner);
   checks.push('Canonical absent/identity/rate/usage/catalog/partial/zero/known/pending snapshots; direct Full and separate Mini prompt/session/day N/A targets; real keyboard/Escape/hover/touch and Document PiP; retained reason refresh and unit/focus identity');

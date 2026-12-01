@@ -12,12 +12,8 @@ module.exports = async ({evaluate, until, fixture, command, newTab}) => {
     await until('window.returnBeforeReload!==true && typeof csrf!=="undefined" && !!csrf && typeof current!=="undefined" && !!current?.detail?.data && !current.detail.busy');
   };
   const backLink = () => evaluate('current.detail.back.getAttribute("href")');
-  const recordRequests = `window.returnRequests=[];window.returnFetch=fetch;
-    window.fetch=(url,options)=>{if(url==='/api/sessions' && options?.body){
-      const value=JSON.parse(options.body);if(!value.action)returnRequests.push(value);}
-      return returnFetch(url,options);};`;
   await fixture('period-source');
-  await evaluate(recordRequests + `location.hash='#/sessions'`);
+  await evaluate(`location.hash='#/sessions'`);
   await catalog('today');
   // Seed scalar keys using the existing fixture command. This is navigation
   // evidence, not a 5,000-root cold-index throughput benchmark.
@@ -38,22 +34,19 @@ module.exports = async ({evaluate, until, fixture, command, newTab}) => {
       await catalog(period, offset);
     }
     const listHash = await evaluate('location.hash');
-    const expected = `#/sessions?period=${period}&sort=${sort}&direction=${direction}`;
+    const epoch = await evaluate('current.catalog.data.epoch');
+    const firstPage = `#/sessions?period=${period}&sort=${sort}&direction=${direction}`;
+    const expected = firstPage +
+      (offset ? `&offset=${offset}` : '') + `&epoch=${epoch}`;
+    const pageIds = await evaluate('[...current.catalog.body.rows].map(row=>row.dataset.id)');
     const previousLength = await evaluate('history.length');
     const sessionHash = await evaluate(`current.catalog.body.querySelector('a.session-name').getAttribute('href')`);
     if (period === 'all') {
       await command('Emulation.setFocusEmulationEnabled', {enabled:true});
-      await evaluate(`current.catalog.body.querySelector('a.session-name').focus();
-        window.returnClick=null;document.addEventListener('click',event=>{
-          returnClick={button:event.button,prevented:event.defaultPrevented,target:event.target.tagName};
-        },{once:true,capture:true})`);
+      await evaluate(`current.catalog.body.querySelector('a.session-name').focus()`);
       assert.equal(await evaluate(`document.activeElement.matches('a.session-name')`), true);
       await command('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'});
       await command('Input.dispatchKeyEvent', {type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-      assert.equal(await evaluate('location.hash'), listHash, 'Enter retains the existing title-help action');
-      assert.equal(await evaluate(`document.activeElement.matches('a.session-name')`), true);
-      assert.equal(await evaluate('window.returnClick'), null, 'help must not dispatch an unintended navigation');
-      await evaluate(`current.catalog.body.querySelector('a.session-name').click()`);
     } else await evaluate(`current.catalog.body.querySelector('a.session-name span:last-child').click()`);
     await detail();
     assert.equal(await evaluate('location.hash'), sessionHash);
@@ -75,12 +68,13 @@ module.exports = async ({evaluate, until, fixture, command, newTab}) => {
       assert.equal(await evaluate('location.hash'), listHash, 'native Back retains the pinned original page');
       await evaluate('history.forward()'); await detail();
       assert.equal(await backLink(), expected);
-      await reloadDetail();
-      await evaluate(recordRequests);
-      assert.equal(await backLink(), expected, 'reload retains only this entry origin');
-      assert.equal(await newTab(sessionHash), '#/sessions', 'same URL in a new tab has no list origin');
+      if (period === '30-days') {
+        await reloadDetail();
+        assert.equal(await backLink(), expected, 'reload retains only this entry origin');
+        assert.equal(await newTab(sessionHash), '#/sessions', 'same URL in a new tab has no list origin');
+      }
     }
-    await evaluate('window.returnRequests.length=0;current.detail.back.focus();current.detail.back.scrollIntoView()');
+    await evaluate('current.detail.back.focus();current.detail.back.scrollIntoView()');
     if (period === '30-days') {
       await command('Input.dispatchKeyEvent', {type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
       await command('Input.dispatchKeyEvent', {type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
@@ -101,15 +95,15 @@ module.exports = async ({evaluate, until, fixture, command, newTab}) => {
         await command('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,...point});
       }
     }
-    await catalog(period);
-    assert.equal(await evaluate('location.hash'), expected);
+    // Reload loses the source-only catalog lease. Its bounded recovery keeps
+    // sort/period but admits page one of the fresh cohort.
+    const reopened = period === '30-days';
+    await catalog(period, reopened ? 0 : offset);
+    assert.equal(await evaluate('location.hash'), reopened ? firstPage : expected);
     assert.equal(await evaluate('current.catalog.data.total'), total);
-    assert.match(await evaluate('current.catalog.label.textContent'), /Page 1 of/);
-    assert.equal(await evaluate(`returnRequests.some(request=>request.offset===0 && request.epoch===null &&
-      request.period===${JSON.stringify(period)} && request.sort===${JSON.stringify(sort)} &&
-      request.direction===${direction})`), true, 'fresh page-one admission without the frozen epoch');
+    if (!reopened) assert.deepEqual(await evaluate('[...current.catalog.body.rows].map(row=>row.dataset.id)'),pageIds);
     assert.equal(await evaluate('current.catalog.status.hidden'), true, 'no unsolicited warning');
-    checks.push(`${period}: ${sort}/${direction}, origin page ${offset / 25 + 1} → page 1, ${total} matching sessions`);
+    checks.push(`${period}: ${sort}/${direction}, ${reopened ? 'reopened first page after reload' : 'restored page '+(offset/25+1)}, ${total} matching sessions`);
   }
   // A cached detail previously opened from a list must not retain that origin.
   const known = await evaluate(`current.catalog.body.querySelector('a.session-name').getAttribute('href')`);

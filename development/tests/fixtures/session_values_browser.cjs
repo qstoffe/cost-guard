@@ -3,12 +3,12 @@ const assert = require('node:assert/strict');
 
 // The source fixture has first-request counts 20 and 30, both displayed as 1k.
 async function checkIncomingContext({evaluate, until, command}) {
-  assert.deepEqual(await evaluate('[...detail.body.rows].map(r=>r.cells[6].textContent)'), ['1k','1k']);
-  const point = await evaluate(`(()=>{const cell=detail.body.rows[0].cells[6].firstChild;
+  assert.deepEqual(await evaluate('[...detail.body.rows].map(r=>r.cells[4].textContent)'), ['1k','1k']);
+  const point = await evaluate(`(()=>{const cell=detail.body.rows[0].cells[4].firstChild;
     cell.scrollIntoView({block:'center'});const r=cell.getBoundingClientRect();
     return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
   await command('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
-  await until(`detail.body.rows[0].cells[6].firstChild.getAttribute('aria-describedby')==='context-help'`);
+  await until(`detail.body.rows[0].cells[4].firstChild.getAttribute('aria-describedby')==='context-help'`);
   assert.match(await evaluate("document.querySelector('[role=tooltip]:not([hidden])').textContent"), /\+10 tokens/);
   await command('Input.dispatchMouseEvent', {type:'mouseMoved', x:0, y:0});
   await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'});
@@ -19,7 +19,7 @@ async function checkIncomingContext({evaluate, until, command}) {
     const original=detail.data, dto=structuredClone(original), block=dto.result.view.prompt_blocks[0];
     const prompt=(n,count,label)=>({...block.rows[0],id:'row-'+n,event_id:'u'+n,prompt_number:n,
       incoming_context_tokens:count,in_progress:false,display:{...block.rows[0].display,first_incoming_context_tokens:label}});
-    const paint=()=>detail.update(structuredClone(dto)), ictx=i=>detail.body.rows[i].cells[6].firstChild;
+    const paint=()=>detail.update(structuredClone(dto)), ictx=i=>detail.body.rows[i].cells[4].firstChild;
     const help=()=>document.querySelector('[role=tooltip]:not([hidden])')?.textContent;
     try {
       block.rows=[prompt(1,10007,'10k'),prompt(2,11508,'12k'),prompt(3,9000,'9k')];
@@ -60,7 +60,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
   await evaluate("location.hash='#/sessions/root'");
   await until('current?.detail?.data?.value_authority?.rows.u_next === "known"');
   await evaluate(`window.detail=current.detail;window.mix=()=>[...detail.body.rows].find(r=>
-    r.dataset.id===detail.data.result.view.prompt_blocks[0].rows.find(r=>r.event_id==='u_next').id).cells[9];
+    r.dataset.id===detail.data.result.view.prompt_blocks[0].rows.find(r=>r.event_id==='u_next').id).cells[8];
     window.originalMix=mix().textContent;window.footerCells=[...detail.footer.cells];
     window.footerTargets=footerCells.map(c=>c.firstChild);window.footerText=footerCells.map(c=>c.textContent);
     window.scope=detail.data.value_authority.scope;window.revision=detail.data.revision;
@@ -80,7 +80,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
   assert.match(await evaluate('originalMix'),/^\d+\/\d+\/\d+\/\d+$/);
   await checkIncomingContext({evaluate, until, command});
   checks.push('Ictx labels, signed adjacent differences and final Context; open help follows pending, settled zero, legacy owner and next prompt without substituting missing data');
-  for(const selector of ['detail.body.rows[0].cells[3].firstChild','detail.footer.cells[3].firstChild']) {
+  for(const selector of ['detail.body.rows[0].cells[5].firstChild','detail.footer.cells[5].firstChild']) {
     await evaluate(`${selector}.focus()`);
     const costHelp=await evaluate("document.getElementById('context-help').textContent");
     assert.match(costHelp,/Session Models:\n• .+ — .+ — \(.+\)/);
@@ -89,8 +89,8 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     await evaluate('document.activeElement.blur()');
   }
   checks.push('Session Detail prompt/Complete-session CCost use compact grouped sections without coverage boilerplate and preserve prompt identifier scope');
-  assert.equal(await evaluate(`detail.scroll.nextElementSibling===detail.context.root &&
-    detail.context.root.nextElementSibling===detail.invocations.root &&
+  assert.equal(await evaluate(`detail.overview.root.contains(detail.context.root) &&
+    detail.historySection.root.contains(detail.scroll) && detail.activitySection.root.contains(detail.invocations.root) &&
     detail.invocations.root.nextElementSibling===detail.activity.root &&
     detail.root.querySelectorAll('.watch-session-summary').length===1 &&
     !detail.root.textContent.includes('Total CCost:')`),true);
@@ -119,7 +119,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
   // The exhausted source-unavailable attempt owns a 30s automatic cooldown;
   // allow that existing lane plus the ordinary 5s detail poll to recover.
   await until('detail.data.value_authority.scope!==scope', 60000);
-  assert.equal(await evaluate('footerCells[3]!==detail.footer.cells[3]'),true);
+  assert.equal(await evaluate('footerCells[5]!==detail.footer.cells[5]'),true);
   checks.push('real HTTP full→partial→complete corrected withdrawal→recovery→outage→source epoch; qualified mix/footer retention, invalidation, stable footer nodes and Tool Calls expansion');
   // Stop only the fixture view timer; the following cases deliberately supply
   // detached DTOs to the shipped renderer, not pretend source measurements.
@@ -134,7 +134,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
       usd:{total_ccost:'$1.20',total_incoming_context_ccost:'$0.70',total_extra_ccost:'$0.30'}};
     block.total_incoming_context_ccost='70';block.total_extra_ccost='30';block.total_token_mix_percent=[2,96,1,1];
     target.token_mix_percent=[2,96,1,1];target.display.token_mix_percent='2/96/1/1';paint();
-    window.cost=detail.footer.cells[3].firstChild;window.duration=detail.footer.cells[5].firstChild;
+    window.cost=detail.footer.cells[5].firstChild;window.duration=detail.footer.cells[3].firstChild;
     window.oldCells=[...detail.footer.cells];window.oldTargets=oldCells.map(c=>c.firstChild);
     cost.focus();window.selectedNode=duration.firstChild;window.range=document.createRange();
     range.selectNodeContents(duration);getSelection().removeAllRanges();getSelection().addRange(range);
@@ -154,8 +154,8 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     document.activeElement===cost && duration.firstChild===selectedNode &&
     getSelection().toString()===selectedText && Math.abs(scrollY-y)<2 &&
     !help.hidden && cost.getAttribute('aria-describedby')===help.id`),true);
-  assert.deepEqual(await evaluate('[...detail.footer.cells].slice(3).map(c=>c.textContent)'),
-    ['12','42','9s','—','70','30','2/96/1/1']);
+  assert.deepEqual(await evaluate('[...detail.footer.cells].slice(2).map(c=>c.textContent)'),
+    ['42','9s','—','12','70','30','2/96/1/1']);
   await evaluate(`(async()=>{
     for(let cycle=0;cycle<3;cycle++)for(const pending of [
       {state:'loading',pending:true,result:null},
@@ -172,12 +172,12 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     'pending/retained frames have no banner, loader, reserved space, status announcement or lost interaction');
   await evaluate(`quietObserver.disconnect();ReportView.setUnit('usd',detail.root)`);
   assert.equal(await evaluate('cost.textContent'),'$1.20');
-  assert.deepEqual(await evaluate('[detail.footer.cells[7].textContent,detail.footer.cells[8].textContent]'),['$0.70','$0.30']);
+  assert.deepEqual(await evaluate('[detail.footer.cells[6].textContent,detail.footer.cells[7].textContent]'),['$0.70','$0.30']);
   await evaluate(`ReportView.setUnit('credits',detail.root);getSelection().removeAllRanges();cost.blur();
     qualified();block.total_calls=0;block.duration_ms=1000;block.display.duration_ms='1s';
     block.total_ccost='0';block.display.total_ccost='0';block.display_units={credits:{total_ccost:'0'},usd:{total_ccost:'$0.00'}};
     target.token_mix_percent=[0,98,1,1];target.display.token_mix_percent='0/98/1/1';dto.value_authority.rows.u_next='known';paint();`);
-  assert.deepEqual(await evaluate('[detail.footer.cells[3].textContent,detail.footer.cells[4].textContent,detail.footer.cells[5].textContent]'),['0','0','1s']);
+  assert.deepEqual(await evaluate('[detail.footer.cells[5].textContent,detail.footer.cells[2].textContent,detail.footer.cells[3].textContent]'),['0','0','1s']);
   await evaluate(`detail.sourceStatus({state:'source_unavailable',result:null});
     window.sourceError=detail.status.textContent;
     detail.sourceStatus({state:'observed',pending:true,result:null});`);
@@ -192,18 +192,17 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     await evaluate(`document.activeElement?.blur();${expression}.focus();ContextHelp.refresh(${expression})`);
     return evaluate("document.getElementById('context-help').textContent");
   };
-  for (const [column,key] of [[1,'model'],[4,'calls'],[5,'duration']]) {
+  for (const [column,key] of [[1,'model'],[2,'calls'],[3,'duration']]) {
     assert.equal(await helpText(`detail.root.querySelectorAll('thead button')[${column}]`),
       await evaluate(`ReportView.headerHelp.${key}`));
   }
   const modelHelp=await helpText('detail.body.rows[0].cells[1].firstChild');
-  const callsHelp=await helpText('detail.body.rows[0].cells[4].firstChild');
+  const callsHelp=await helpText('detail.body.rows[0].cells[2].firstChild');
   assert.match(modelHelp,/Subagent|Main prompt/);
   assert.match(callsHelp,/github-copilot\/gpt-test.*calls/s);
   assert.doesNotMatch(callsHelp,/Total Calls|price tier/);
-  assert.equal(await evaluate(`!detail.body.rows[0].cells[2].querySelector('[tabindex]') &&
-    !detail.body.rows[0].cells[5].querySelector('[tabindex]')`),true);
-  checks.push('shared Watch Model/Calls/Duration header help; source-projected model/subagent effort and compact request groups; no Effort/Duration cell help target');
+  assert.equal(await evaluate(`!detail.body.rows[0].cells[3].querySelector('[tabindex]')`),true);
+  checks.push('shared Watch Model/Calls/Duration header help; source-projected model/subagent effort and compact request groups; no Duration cell help target');
   // Relocated Context uses the same component, warning observations and interaction.
   await evaluate(`window.contextValue={watch_next_context_tokens:120000,display:{watch_next_context_tokens:'120k'},
     warning:{severity:'approaching',text:'[Approaching price threshold >100.0K]',multiplier:'2.4',
@@ -232,7 +231,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
     await evaluate("document.documentElement.dataset.theme='web'");
     const layout=await evaluate(`({overflow:document.documentElement.scrollWidth>innerWidth+1,
-      order:detail.scroll.nextElementSibling===detail.context.root,
+      order:detail.overview.root.nextElementSibling===detail.historySection.root,
       severity:detail.context.root.dataset.severity,color:getComputedStyle(detail.context.contextValue).color})`);
     assert.equal(layout.overflow,false);assert.equal(layout.order,true);assert.equal(layout.severity,'exceeded');
     layouts.push({width,theme,...layout});
@@ -241,7 +240,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     contextValue.context_state='invalidated';paint();`);
   assert.equal(await evaluate("detail.context.contextValue.textContent==='N/A' && detail.context.warningIcon.hidden"),true);
   await evaluate('detail.invalidateValues()');
-  assert.equal(await evaluate('!detail.body.children.length && !detail.footer.children.length && detail.scroll.hidden'),true);
-  checks.push('table→Context→Live Invocations→Tool Calls order; Watch Context DOM parity for approaching/exceeded/no warning, keyboard/Escape/hover/emulated touch, unavailable/invalidation; 360/1366 light/dark no page overflow; authority loss clears table');
+  assert.equal(await evaluate('!detail.body.children.length && !detail.footer.children.length && detail.historySection.root.hidden'),true);
+  checks.push('Overview Context then history and activity; Watch Context DOM parity for approaching/exceeded/no warning, keyboard/Escape/hover/emulated touch, unavailable/invalidation; 360/1366 light/dark no page overflow; authority loss clears table');
   return {checks,layouts};
 };
