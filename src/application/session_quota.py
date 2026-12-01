@@ -336,13 +336,14 @@ def session_quota_usage(evidence, accounts, source, now_ms, *, stale=False, capa
     cards = []
     cache = capacity_cache if capacity_cache is not None else {}
     wanted = set()
+    has_subagents = any(not session.main for session in evidence.sessions)
     for item in accounts.accounts:
         native = item.account
         observation = dict(dict(account(item).fields)["observation"].fields)
         safe = {key: observation[key] for key in ("id", "provider_id", "label", "provider_label", "plan")}
         rows = []
         card = dict(observation=safe, quotas=rows)
-        primary = primary_quota(native) if any(not session.main for session in evidence.sessions) else None
+        primary = primary_quota(native)
         for index, quota in enumerate(native.quotas):
             period = next((p for p in item.quota_periods if p.quota is quota), None)
             values = dict(quota_record(quota, period.cost if period else None,
@@ -352,10 +353,10 @@ def session_quota_usage(evidence, accounts, source, now_ms, *, stale=False, capa
             wanted.add(key)
             reference = quota_reference(values, now_ms, cache, key)
             rows.append(dict(id=identity((index, quota.label, quota.scope, quota.model_id)),
-                label=quota.label, scope=quota.scope, model_id=quota.model_id,
+                 label=quota.label, scope=quota.scope, model_id=quota.model_id, primary=quota is primary,
                 contribution=quota_contribution(evidence, native, quota, candidates),
                 **quota_share(evidence, native, quota, reference, candidates, stale=stale)))
-            if quota is primary:
+            if quota is primary and has_subagents:
                 breakdown = _session_breakdown(evidence, native, quota, reference, candidates, stale, ccost_display_unit)
                 if breakdown is not None:
                     card["session_breakdown"] = breakdown

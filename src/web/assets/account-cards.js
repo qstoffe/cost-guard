@@ -364,127 +364,58 @@ const AccountCards = (() => {
   }
   const quotaTitle = label => label.replace(/(^|\s)(\p{Ll})/gu, (_, space, letter) => space + letter.toUpperCase());
 
-  class SessionBreakdown {
-    constructor() {
-      this.root = el('div', undefined, 'session-quota-breakdown');
-      const divider = el('div', undefined, 'watch-quota-divider');
-      divider.setAttribute('aria-hidden', 'true');
-      this.heading = el('h4');
-      this.list = el('div');
-      this.rows = new Map();
-      this.root.append(divider, this.heading, this.list);
-    }
-    update(value) {
-      const title = `${quotaTitle(value.label)} Usage by Session`;
-      ReportView.text(this.heading, title);
-      const wanted = new Set(value.rows.map(row => row.id));
-      for (const [id, node] of this.rows) {
-        if (wanted.has(id)) continue;
-        ContextHelp.clearValue(node);
-        node.remove();
-        this.rows.delete(id);
-      }
-      value.rows.forEach((row, index) => {
-        let node = this.rows.get(row.id);
-        if (!node) {
-          node = el('p', undefined, 'session-breakdown-row');
-          const label = el('span');
-          label.append(el('strong'), el('span', undefined, 'session-breakdown-title'));
-          node.append(label, el('span', undefined, 'metric-value'));
-          this.rows.set(row.id, node);
-        }
-        const [label, percent] = node.children;
-        const kind = row.main ? 'Main Session' : 'Sub Agent Session';
-        ReportView.text(label.children[0], kind);
-        ReportView.text(label.children[1], row.title);
-        ReportView.valueSlot(percent, row.percent, {pending: row.state === 'pending', field: `${title}: ${row.title}`});
-        const details = row.details.map(part =>
-          `• ${part.provider} · ${part.model} · ${part.effort} — ${part.percent} (CCost ${part.ccost})`);
-        if (details.length) ContextHelp.value(node, details.join('\n'));
-        else ContextHelp.clearValue(node);
-        if (this.list.children[index] !== node)
-          this.list.insertBefore(node, this.list.children[index] || null);
-      });
-    }
-  }
-
-  // Detail-only, compact session equivalents. Never renders live account totals.
+  // Whole-session share of each contributing subscription's primary quota.
   class SessionUsage {
     constructor() {
       this.root = el('section', undefined, 'session-quota-usage');
-      this.root.setAttribute('aria-label', 'Session Quota Usage');
-      this.grid = el('div', undefined, 'account-grid watch-account-grid session-quota-grid');
-      const heading = el('h2', 'Session Quota Usage', 'session-indicator-heading');
+      this.list = el('ul');
+      this.list.setAttribute('role', 'list');
+      const heading = el('h3', 'Quota Usage', 'session-indicator-heading');
       this.feedback = el('span'); heading.append(this.feedback);
       this.empty = el('p', '', 'detail'); this.empty.setAttribute('role', 'status');
-      this.root.append(heading, this.empty, this.grid);
-      this.cards = new Map(); this.root.hidden = true;
-      physicalWidth(this.root, () => {});
+      this.root.append(heading, this.empty, this.list);
+      this.lines = new Map(); this.root.hidden = true;
     }
     update(value, state = 'unavailable') {
       this.root.hidden = false;
-      const pending = state === 'pending' || !this.settled && value?.accounts.some(item =>
-        item.quotas.some(quota => quota.state === 'pending'));
+      const accounts = (value?.accounts || []).map(({observation, quotas}) => ({
+        observation, quota: quotas.find(quota => quota.primary)
+      })).filter(({quota}) => quota && quota.contribution !== 'zero');
+      const pending = state === 'pending' || !this.settled && accounts.some(({quota}) => quota.state === 'pending');
       if (!pending) this.settled = true;
       ReportView.valueSlot(this.feedback, '', {pending, field: 'session quota usage'});
-      if (pending && !value && this.cards.size) return;
+      if (pending && !value && this.lines.size) return;
       if (!value || this.scope !== value.scope) {
-        this.cards.clear(); this.grid.replaceChildren();
+        ContextHelp.dismiss(this.list);
+        this.lines.clear(); this.list.replaceChildren();
       }
       this.scope = value?.scope;
-      const accounts = (value?.accounts || []).map(item => ({...item,
-        quotas: item.quotas.filter(quota => quota.contribution !== 'zero')})).filter(item => item.quotas.length);
       ReportView.text(this.empty, accounts.length || pending ? '' : state === 'ready' ?
         'No applicable quota usage was recorded.' : 'Session quota usage unavailable.');
       const wanted = new Set();
-      for (const item of accounts) {
-        const key = JSON.stringify([item.observation.provider_id, item.observation.id]);
+      accounts.forEach(({observation, quota}, index) => {
+        const key = JSON.stringify([observation.provider_id, observation.id]);
         wanted.add(key);
-        let card = this.cards.get(key);
-        if (!card) {
-          card = {root: el('section', undefined, 'account-card account-subscription'), rows: new Map(), value: item};
-          card.heading = ReportView.accountHeading(() => card.value.observation, 'h3');
-          card.root.append(card.heading); this.cards.set(key, card);
+        let line = this.lines.get(key);
+        if (!line) {
+          line = el('li');
+          line.append(el('span'), el('span'));
+          this.lines.set(key, line);
         }
-        card.value = item;
-        const rows = new Set(item.quotas.map(row => row.id));
-        for (const [id, node] of card.rows) if (!rows.has(id)) { node.remove(); card.rows.delete(id); }
-        item.quotas.forEach((quota, index) => {
-          let line = card.rows.get(quota.id);
-          if (!line) {
-            line = el('p', undefined, 'metric-value session-quota-row');
-            line.append(el('span'), el('span')); card.rows.set(quota.id, line);
-          }
-          const suffix = quota.scope === 'model' && quota.model_id &&
-            !quota.label.toLowerCase().includes(quota.model_id.toLowerCase()) ? ` · ${quota.model_id}` : '';
-          const label = quotaTitle(quota.label);
-          ReportView.text(line.children[0], `${label}${suffix}`);
-          ReportView.valueSlot(line.children[1], quota.percent, {
-            pending: quota.state === 'pending', field: `${label}${suffix} quota share`
-          });
-          ContextHelp.value(line.children[1], quota.reason || 'Session-equivalent consumption, not account total Used.');
-          ContextHelp.refresh(line.children[1]);
-          if (card.root.children[index + 1] !== line)
-            card.root.insertBefore(line, card.root.children[index + 1] || null);
+        const [label, share] = line.children;
+        const description = `${observation.label} · ${quotaTitle(quota.label)}`;
+        ReportView.text(label, `${description} — `);
+        ReportView.valueSlot(share, quota.percent, {
+          pending: quota.state === 'pending', field: `${description} session quota share`
         });
-        if (item.session_breakdown) {
-          if (!card.breakdown) {
-            card.breakdown = new SessionBreakdown();
-            card.root.append(card.breakdown.root);
-          }
-          card.breakdown.update(item.session_breakdown);
-        } else if (card.breakdown) {
-          card.breakdown.root.remove();
-          card.breakdown = null;
-        }
-        ReportView.syncUnits(card.heading);
-      }
-      for (const [key, card] of this.cards) if (!wanted.has(key)) { card.root.remove(); this.cards.delete(key); }
-      accounts.forEach((item, index) => {
-        const node = this.cards.get(JSON.stringify([item.observation.provider_id, item.observation.id])).root;
-        if (this.grid.children[index] !== node) this.grid.insertBefore(node, this.grid.children[index] || null);
+        ContextHelp.value(share, ['Whole-session consumption of this quota.', quota.reason].filter(Boolean).join('\n'));
+        if (this.list.children[index] !== line) this.list.insertBefore(line, this.list.children[index] || null);
       });
-      ContextHelp.refresh(this.grid);
+      for (const [key, line] of this.lines) if (!wanted.has(key)) {
+        ContextHelp.dismiss(line);
+        line.remove(); this.lines.delete(key);
+      }
+      ContextHelp.refresh(this.list);
     }
   }
   return {View, CompactView, SessionUsage};

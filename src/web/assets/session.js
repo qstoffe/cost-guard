@@ -2,25 +2,27 @@
 // Complete history in its own viewport, assembled from one pinned source revision.
 const SessionDetail = (() => {
   const el = (...args) => ReportView.element(...args);
+  const display = ReportView.display;
   const columns = [
-    ['Prompt', 'Local start time, prompt number and preview. [RUNNING] requires observed ongoing work. [ABORTED] means the prompt was aborted.'],
-    ['Model', ReportView.headerHelp.model],
-    ['Effort', 'Reasoning effort requested for the main prompt.'],
-    ['CCost', ReportView.headerHelp.promptCost],
-    ['Calls', ReportView.headerHelp.calls],
-    ['Duration', ReportView.headerHelp.duration],
-    ['Ictx', 'Context on the first request of this prompt, not the next session context. N/A is unknown.'],
-    ['Ictx CCost', ReportView.headerHelp.incomingContextCost],
-    ['Extra CCost', ReportView.headerHelp.extraCost],
-    ['Token Mix %', 'Token percentages in Input / Cached input / Cache write / Output order. Output includes reasoning. Not cost.']
+    ['prompt', 'Prompt', 'Local start time, prompt number and preview. [RUNNING] requires observed ongoing work. [ABORTED] means the prompt was aborted.'],
+    ['model', 'Model', ReportView.headerHelp.model],
+    ['calls', 'Calls', ReportView.headerHelp.calls, 'total_calls', 'session total calls'],
+    ['duration', 'Duration', ReportView.headerHelp.duration, 'duration_ms', 'session total duration'],
+    ['ictx', 'Ictx', 'Context on the first request of this prompt, not the next session context. N/A is unknown.'],
+    ['ccost', 'CCost', ReportView.headerHelp.promptCost, 'total_ccost', 'session total CCost'],
+    ['ictx-ccost', 'Ictx CCost', ReportView.headerHelp.incomingContextCost, 'total_incoming_context_ccost', 'session incoming context CCost'],
+    ['extra-ccost', 'Extra CCost', ReportView.headerHelp.extraCost, 'total_extra_ccost', 'session extra CCost'],
+    ['mix', 'Token Mix %', 'Token percentages in Input / Cached input / Cache write / Output order. Output includes reasoning. Not cost.',
+      'total_token_mix_percent', 'session total token mix']
   ];
-  const footerMetrics = {
-    3: ['total_ccost', 'session total CCost'],
-    4: ['total_calls', 'session total calls'],
-    5: ['duration_ms', 'session total duration'],
-    7: ['total_incoming_context_ccost', 'session incoming context CCost'],
-    8: ['total_extra_ccost', 'session extra CCost'],
-    9: ['total_token_mix_percent', 'session total token mix']
+  const columnIndex = Object.fromEntries(columns.map(([key], index) => [key, index]));
+  const footerValues = {
+    prompt: () => 'Complete session',
+    model: () => '',
+    calls: row => String(row.total_calls ?? 'N/A'),
+    ictx: () => '—',
+    mix: row => Array.isArray(row.total_token_mix_percent) ? row.total_token_mix_percent.join('/') :
+      row.total_calls > 0 ? '?' : 'N/A'
   };
   const validMix = values => Array.isArray(values) && values.length === 4 &&
     values.every(value => Number.isFinite(value) && value >= 0);
@@ -67,8 +69,8 @@ const SessionDetail = (() => {
       for (const key of this.mixes.keys()) if (!wanted.has(key)) this.mixes.delete(key);
       let result = {...block, rows};
       const pendingTotals = [];
-      for (const key of ['total_calls', 'duration_ms', 'total_ccost', 'total_incoming_context_ccost',
-        'total_extra_ccost', 'total_token_mix_percent']) {
+      for (const [, , , key] of columns) {
+        if (!key) continue;
         const state = authority?.totals?.[key];
         result = this.select(result, key, state, this.totals);
         if (state === 'pending' && !this.totals.has(key)) pendingTotals.push(key);
@@ -129,12 +131,15 @@ const SessionDetail = (() => {
       () => (value.prompt_number == null ? '' : `Prompt #${value.prompt_number}\n`) +
         ReportView.costGroups(value) + (Number.isFinite(value.duration_ms) ?
           '\n\nDuration: ' + ReportView.display(value, 'duration_ms') : ''));
-    const model = ContextHelp.value(el('span'),
-       () => ReportView.display(modelValue(), 'model_detail_help'));
+    const model = ContextHelp.value(el('span'), () => {
+      const current = modelValue();
+      const details = ReportView.metricToken(current, 'model_detail_help');
+      const effort = `Reasoning effort: ${current.watch_effort || 'N/A'}`;
+      return details ? `${effort}\n\n${details}` : effort;
+    });
     updateModel(model, value);
     const calls = ContextHelp.value(el('span', value.display?.calls ?? String(value.calls ?? 'N/A')),
       () => value.watch_calls_help || 'Model/effort request details unavailable.');
-    const effort = el('span', value.watch_effort || 'N/A');
     const mix = mixNode || ContextHelp.value(el('span'),
       'Token percentages use recorded Input / Cached input / Cache write / Output counts. ' +
       'Spinner: acquisition pending. ?: recorded token breakdown unavailable or incomplete; ' +
@@ -144,13 +149,12 @@ const SessionDetail = (() => {
     const duration = el('span', () => ReportView.display(value, 'duration_ms'));
     const incomingContext = ContextHelp.value(el('span', () =>
       value.display?.first_incoming_context_tokens ?? ReportView.display(value, 'incoming_context_tokens')), contextHelp);
-    return [label, model, effort, cost,
-       calls, duration,
-       incomingContext, ReportView.costValue(value, 'incoming_context_ccost'),
-       ReportView.costValue(value, 'extra_ccost'), mix];
+    return {prompt: label, model, calls, duration, ictx: incomingContext, ccost: cost,
+      'ictx-ccost': ReportView.costValue(value, 'incoming_context_ccost'),
+      'extra-ccost': ReportView.costValue(value, 'extra_ccost'), mix};
   }
   function section(title, className) {
-    const root = el('section', undefined, `session-detail-card ${className}`);
+    const root = el('section', undefined, `session-detail-section ${className}`);
     const heading = el('h2', title, 'session-indicator-heading');
     const feedback = el('span');
     heading.append(feedback); root.append(heading);
@@ -232,11 +236,13 @@ const SessionDetail = (() => {
         this.poll();
       }, {expanded: true});
       this.overview = section('Session overview', 'session-detail-overview');
+      this.overview.root.classList.add('session-detail-card');
       const totals = el('dl');
-      this.totalNodes = new Map([[3, 'CCost'], [4, 'Calls'], [5, 'Duration'], [9, 'Token Mix %']].map(([index, label]) => {
+      this.totalNodes = new Map(['ccost', 'calls', 'duration', 'mix'].map(key => {
+        const [, label] = columns[columnIndex[key]];
         const pair = el('div'), value = el('dd');
         pair.append(el('dt', label), value); totals.append(pair);
-        return [index, value];
+        return [key, value];
       }));
       this.overview.root.append(totals, this.context.root);
       this.activitySection = section('Tools and Skills', 'session-detail-activity');
@@ -247,8 +253,12 @@ const SessionDetail = (() => {
       this.scroll = scroll;
       scroll.tabIndex = 0; scroll.setAttribute('role', 'region'); scroll.setAttribute('aria-label', 'Session prompt history');
       const table = el('table', undefined, 'sessions-table session-history-table');
+      table.style.setProperty('--session-history-metrics', columns.length - 1);
       const head = el('thead'), header = el('tr');
-      columns.forEach(([name, help]) => { const th = el('th'); th.scope = 'col'; th.append(ContextHelp.button(name, help)); header.append(th); });
+      for (const [, name, help] of columns) {
+        const th = el('th'); th.scope = 'col';
+        th.append(ContextHelp.button(name, help)); header.append(th);
+      }
       head.append(header); this.body = el('tbody'); this.footer = el('tr');
       this.activityFeedback = el('tbody');
       this.activityAnnouncement = el('span', '', 'sr-only'); this.activityAnnouncement.setAttribute('role', 'status');
@@ -258,10 +268,10 @@ const SessionDetail = (() => {
       this.values = new Values();
       this.rowIndexes = new Map();
       this.quotaUsage = typeof AccountCards === 'undefined' ? null : new AccountCards.SessionUsage();
+      if (this.quotaUsage) this.overview.root.append(this.quotaUsage.root);
       this.root.append(nav, title, el('p', 'Session ID: ' + id), this.activityAnnouncement, this.status,
-        this.retry, this.liveActivityStatus, this.loader.root, this.overview.root, this.activitySection.root,
-        this.historySection.root);
-      if (this.quotaUsage) this.root.append(this.quotaUsage.root);
+        this.retry, this.liveActivityStatus, this.loader.root, this.overview.root, this.historySection.root,
+        this.activitySection.root);
       if (this.exporter) title.after(this.exporter.root);
       this.loading(); this.freshness();
     }
@@ -716,7 +726,7 @@ const SessionDetail = (() => {
         const withdrawn = ['invalidated', 'unavailable'].includes(data.value_authority?.rows?.[value.event_id]);
         const protectedRow = !withdrawn && protectedNode(row);
         row.modelValue = value;
-        const model = row.children[1]?.firstChild;
+        const model = row.children[columnIndex.model]?.firstChild;
         const selection = window.getSelection?.();
         const selectedModel = selection && !selection.isCollapsed &&
           [selection.anchorNode, selection.focusNode].some(target => target && model?.contains(target));
@@ -729,12 +739,13 @@ const SessionDetail = (() => {
         if (data.value_authority?.rows?.[value.event_id] === 'invalidated') ContextHelp.dismiss(row);
         if (row.signature !== signature && protectedRow) this.pendingRender = true;
         if (row.signature !== signature && !protectedRow) {
-          const content = cells(value, () => row.modelValue, row.children[9]?.firstChild, () =>
+          const content = cells(value, () => row.modelValue, row.children[columnIndex.mix]?.firstChild, () =>
             contextChangeHelp(this.data, this.rowIndexes.get(row.dataset.id), row.classList.contains('session-running')));
-          content.forEach((item, column) => {
-            const td = row.children[column] || el('td');
+          columns.forEach(([key], index) => {
+            const td = row.children[index] || el('td', undefined, `session-history-${key}`);
+            const item = content[key];
             // A gesture owns its ancestor chain too: never detach/reparent Model.
-            if ((column !== 1 || !model) && td.firstChild !== item)
+            if ((key !== 'model' || !model) && td.firstChild !== item)
               td.replaceChildren(item);
             if (!td.parentNode) row.append(td);
           }); row.signature = signature;
@@ -778,32 +789,26 @@ const SessionDetail = (() => {
     }
     updateFooter(block) {
       this.footerBlock = block;
-      const value = index => {
-        const row = this.footerBlock;
-        return ['Complete session', '', '', ReportView.display(row, 'total_ccost'),
-          String(row.total_calls ?? 'N/A'), ReportView.display(row, 'duration_ms'), '—',
-          ReportView.display(row, 'total_incoming_context_ccost'), ReportView.display(row, 'total_extra_ccost'),
-           Array.isArray(row.total_token_mix_percent) ? row.total_token_mix_percent.join('/') :
-              row.total_calls > 0 ? '?' : 'N/A'][index];
-      };
-      for (let index = 0; index < 10; index++) {
-        const cell = this.footer.children[index] || el('td'), node = cell.children[0] || el('span');
-        const [key, field] = footerMetrics[index] || [];
-        ReportView.valueSlot(node, () => value(index), {pending: block.pendingTotals.includes(key), field});
-        if (index === 3) ContextHelp.value(node, () => ReportView.display(this.footerBlock, 'session_cost_help') +
+      columns.forEach(([key, , , metric, field], index) => {
+        const cell = this.footer.children[index] || el('td', undefined, `session-history-${key}`);
+        const node = cell.children[0] || el('span');
+        const value = () => footerValues[key]?.(this.footerBlock) ?? display(this.footerBlock, metric);
+        const options = {pending: block.pendingTotals.includes(metric), field};
+        ReportView.valueSlot(node, value, options);
+        if (key === 'ccost') ContextHelp.value(node, () => display(this.footerBlock, 'session_cost_help') +
           (Number.isFinite(this.footerBlock.duration_ms) ?
-             '\n\nDuration: ' + ReportView.display(this.footerBlock, 'duration_ms') : ''));
-        if (index === 9) ContextHelp.value(node,
+             '\n\nDuration: ' + display(this.footerBlock, 'duration_ms') : ''));
+        if (key === 'mix') ContextHelp.value(node,
           'Complete-session token mix uses raw recorded counts, not an average of prompt percentages. ' +
           '?: the recorded breakdown is incomplete or has no positive denominator. Spinner: acquisition pending.');
         if (!node.parentNode) cell.append(node);
         if (!cell.parentNode) this.footer.append(cell);
-        const total = this.totalNodes.get(index);
+        const total = this.totalNodes.get(key);
         if (total) {
-          ReportView.valueSlot(total, () => value(index), {pending: block.pendingTotals.includes(key), field});
-          if (index === 3) ContextHelp.value(total, () => ReportView.display(this.footerBlock, 'session_cost_help'));
+          ReportView.valueSlot(total, value, options);
+          if (key === 'ccost') ContextHelp.value(total, () => display(this.footerBlock, 'session_cost_help'));
         }
-      }
+      });
       ContextHelp.refresh(this.footer);
     }
   }
