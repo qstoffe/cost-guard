@@ -171,6 +171,7 @@ class WatchCard:
     terminal_until_ms: int | None = None
     activity_order_ms: int | None = None
     activity_order_origin: str | None = None
+    pending_capture: bool = False
 
 
 @dataclass(frozen=True, slots=True)

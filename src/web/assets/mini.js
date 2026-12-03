@@ -62,7 +62,11 @@ const MiniWatch = (() => {
       }
       const previous = this.view;
       const prompts = view.cards_state === 'observed';
-      const oldCards = new Map((previous?.active_cards || []).map(card =>
+      // A current pending capture supersedes old focals, even during a partial
+      // publication. A previously pending capture does not authorize retention.
+      const pending = new Set((view.active_cards || []).filter(card => card.pending_capture).map(card => card.session_id));
+      const oldCards = new Map((previous?.active_cards || []).filter(card =>
+        !card.pending_capture && !pending.has(card.session_id)).map(card =>
         [JSON.stringify([card.session_id, card.focal_id]),
           {...card, ongoing: null, terminal_status: null, terminal_until_ms: null, ordered_activity: undefined}]));
       const cards = (view.active_cards || []).map(card => {
@@ -161,7 +165,7 @@ const MiniWatch = (() => {
     }
     return left.length - right.length;
   }
-  function sessions(view, rowTarget, now) {
+  function sessions(view, rowTarget, now, retained) {
     const active = new Map(), unverified = new Map(), finished = new Map();
     const catalog = new Map();
     const previewRank = card => !knownTime(card?.activity_ms) ? 0 : card.activity_origin === 'events' ? 2 : 1;
@@ -173,11 +177,11 @@ const MiniWatch = (() => {
     const compareActivity = (a, b) => (a.activity.at ?? -Infinity) - (b.activity.at ?? -Infinity);
     const compareIdentity = (a, b) =>
       a.card.session_id.localeCompare(b.card.session_id) ||
-      (b.item?.prompt?.event_id || '').localeCompare(a.item?.prompt?.event_id || '');
+      (b.eventId || '').localeCompare(a.eventId || '');
     const newestFirst = (a, b) => compareActivity(b, a) || compareIdentity(a, b);
     const add = (pool, card, item, {running = false, usesStart = false, historical = false} = {}) => {
       const metadata = catalog.get(card.session_id);
-      const value = {card, item, running, usesStart, historical, catalog: metadata,
+      const value = {card, item, running, usesStart, historical, catalog: metadata, eventId: item?.prompt?.event_id,
         activity: sessionActivity(item?.prompt, metadata, {usesStart, running})};
       const old = pool.get(card.session_id);
       // Choose the newest actual prompt first. A shared session timestamp must
@@ -208,7 +212,17 @@ const MiniWatch = (() => {
     }
     for (const id of active.keys()) finished.delete(id);
     const slots = Math.max(0, rowTarget - active.size);
-    const fillers = [...finished.values()].sort(newestFirst).slice(0, slots);
+    // Keep history demand tied to the same current evidence and capacity,
+    // independent of whether Mini can bridge a missing display row.
+    const historyFillers = [...finished.values()].sort(newestFirst).slice(0, slots);
+    const pending = [];
+    if (retained) for (const card of view.active_cards || []) {
+      const id = card.session_id, previous = retained.get(id);
+      if (!card.pending_capture || !previous || active.has(id) || finished.has(id)) continue;
+      const metadata = {session_id: id, title: card.title, hydration_state: 'reading', activity_ms: previous.activity.at};
+      pending.push({...previous, card: metadata, preview: true, running: false, historical: true});
+    }
+    const fillers = pending.length ? [...historyFillers, ...pending].sort(newestFirst).slice(0, slots) : historyFillers;
     const rows = [...active.values(), ...fillers];
     const prioritized = row => row.running || (!row.historical && !row.usesStart &&
       row.card.terminal_status && row.card.terminal_until_ms > now);
@@ -226,7 +240,7 @@ const MiniWatch = (() => {
     for (let i = 0; i < rows.length; i++) {
       if (prioritized(rows[i])) rows[i] = priority[next++];
     }
-    return {rows, fillers, slots};
+    return {rows, fillers, historyFillers, slots};
   }
   function activityLabel({at, clock = '—', full}, now, today) {
     if (at == null) return '—';
@@ -580,7 +594,8 @@ const MiniWatch = (() => {
       this.health.hidden = !this.health.textContent;
       this.root.dataset.live = fresh && publication?.view?.cards_state === 'observed' ? 'true' : 'false';
       this.drawDaily(view);
-      this.drawSessions(view, now);
+      const scope = !health.terminal && publication?.state === 'running' ? publication.view?.history_scope : null;
+      this.drawSessions(view, now, scope);
       this.drawAccounts(view);
       ContextHelp.refresh(this.root);
     }
@@ -593,14 +608,18 @@ const MiniWatch = (() => {
       ReportView.text(this.dailyNote, '');
       this.daily.className = 'mini-daily';
     }
-    drawSessions(view, now = Date.now()) {
+    drawSessions(view, now = Date.now(), scope = null) {
       const wanted = [], seen = new Set(), text = ReportView.text;
       const localNow = ReportView.formatDateTime(now, ReportView.DateTimeMode.DATE,
         view?.timezone_id ?? ReportView.configuredTimezone());
       const today = localNow === 'N/A' ? null : localNow;
-      const {rows, fillers, slots} = sessions(view, this.rowTarget, now);
+      const retained = scope && scope === this.fillerScope ? this.fillerActivity : null;
+      const {rows, fillers, historyFillers, slots} = sessions(view, this.rowTarget, now, retained);
+      this.fillerScope = scope;
+      this.fillerActivity = scope ? new Map(fillers.map(value => [value.card.session_id,
+        {activity: value.activity, eventId: value.eventId}])) : null;
       // A metadata preview can fill space before prompt history settles.
-      const needsHistory = fillers
+      const needsHistory = historyFillers
         .filter(value => !value.preview || value.card.metric_absences?.prompt_ccost === 'complete_empty_history')
         .length < slots;
       if (this.needsHistory !== needsHistory) { this.needsHistory = needsHistory; this.historyChanged?.(); }
