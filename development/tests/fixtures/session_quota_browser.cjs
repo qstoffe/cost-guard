@@ -32,18 +32,18 @@ module.exports = async ({evaluate,until,fixture,command}) => {
     await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
     const layout=await evaluate(`(()=>{
       const detail=current.detail.root,result=document.querySelector('#result'), sections=[...detail.querySelectorAll(':scope > section')];
-      return {headings:sections.map(s=>s.querySelector('h2').textContent), overviewBorder:getComputedStyle(sections[0]).borderTopWidth,
+       return {headings:[...detail.querySelectorAll('h2')].map(h=>h.textContent), overviewBorder:getComputedStyle(sections[0]).borderTopWidth,
         plain:sections.slice(1).every(s=>{const style=getComputedStyle(s);return style.borderTopWidth==='0px' &&
           style.borderRadius==='0px' && style.backgroundColor==='rgba(0, 0, 0, 0)'}),
         width:detail.getBoundingClientRect().width,available:result.clientWidth,
         overflow:document.documentElement.scrollWidth>innerWidth+1,selector:!!result.querySelector('.sessions-catalog, input[type=search]')};
     })()`);
-    assert.deepEqual(layout.headings,['Session overview','Prompt history','Tools and Skills']);
+    assert.deepEqual(layout.headings,['Session overview','Prompt history','Tools','Skills']);
     assert.notEqual(layout.overviewBorder,'0px');
     assert.ok(layout.plain && !layout.selector && !layout.overflow && Math.abs(layout.width-layout.available)<2,JSON.stringify(layout));
     layouts.push({viewport:width,...layout});
   }
-  checks.push('At 360 and 1280px Detail occupies result width with no selector; only Overview is framed');
+  checks.push('At 360 and 1280px Detail occupies result width with no selector; Overview framed, history unframed');
   for (const page of ['accounts','watch','ai-stats']) {
     await evaluate(`location.hash='#/${page}'`);
     await until(`current.section==='${page}'`);

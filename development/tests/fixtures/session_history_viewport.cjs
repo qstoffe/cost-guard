@@ -61,13 +61,31 @@ module.exports = async ({evaluate, until, command, checks}) => {
   checks.push('partial read opens pinned; reading oldest survives final chunk; returning from another session reopens cached history pinned');
 
   // Isolate renderer publications from background acquisition. Keep real row IDs and styling.
-  await command('Emulation.setDeviceMetricsOverride', {width:360,height:500,deviceScaleFactor:1,mobile:false});
   await evaluate(`{
     const view = current.detail, source = view.data, block = source.result.view.prompt_blocks[0];
     view.poll = async () => {};
     window.publishHistory = n => view.update({...source, total:n, result:{...source.result, view:{
       ...source.result.view, prompt_blocks:[{...block, rows:block.rows.slice(0,n)}]}}});
   }`);
+  // Use the physical table and scrollport edges: overlay platforms may never paint
+  // a gutter, whereas a classic scrollbar should take width only while needed.
+  await command('Emulation.setDeviceMetricsOverride', {width:1366,height:900,deviceScaleFactor:1,mobile:false});
+  const strips = [];
+  for (const count of [10, 11, 10]) {
+    const shape = await evaluate(`(async () => {
+      publishHistory(${count});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const p=${pan}, grid=p.querySelector('table').getBoundingClientRect(), style=getComputedStyle(p);
+      return {vertical:p.scrollHeight-p.clientHeight, horizontal:p.scrollWidth-p.clientWidth,
+        strip:p.getBoundingClientRect().right-parseFloat(style.borderRightWidth)-grid.right};
+    })()`);
+    assert.equal(shape.horizontal,0,'desktop table must fit before comparing its right edge');
+    assert.equal(shape.vertical>1,count===11,JSON.stringify(shape));
+    if (count===10) assert.ok(Math.abs(shape.strip)<=1,`empty right strip: ${JSON.stringify(shape)}`);
+    strips.push(shape.strip);
+  }
+  checks.push(`desktop right-edge clearance at 10/11/10 rows: ${strips.join('/')} CSS px`);
+  await command('Emulation.setDeviceMetricsOverride', {width:360,height:500,deviceScaleFactor:1,mobile:false});
   let previousHeight = 0;
   for (const count of [0, 1, 10]) {
     await evaluate(`publishHistory(${count})`);

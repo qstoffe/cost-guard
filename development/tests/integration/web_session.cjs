@@ -58,9 +58,8 @@ async function main() {
   await view.load();
   assert.equal(view.heading.textContent,'Initial title');
   assert.equal(view.exporter.filename,'Initial title.zip');
-  assert.deepEqual(view.root.children.slice(-3),[view.overview.root,view.historySection.root,view.activitySection.root]);
+  assert.deepEqual(view.root.children.slice(-4),[view.overview.root,view.historySection.root,view.invocations.root,view.activity.root]);
   assert.ok(view.overview.root.contains(view.quotaUsage.root));
-  assert.ok(view.activitySection.root.contains(view.activity.root));
   const quotaLines=view.quotaUsage.root.querySelector('ul'), quotaRow=quotaLines.firstChild;
   assert.deepEqual(quotaLines.children.map(n=>n.textContent),['Synthetic Plan · 5-hour — ~235%','Second Plan · Weekly — ?']);
   assert.doesNotMatch(view.quotaUsage.root.textContent,/Special|Child worker/);

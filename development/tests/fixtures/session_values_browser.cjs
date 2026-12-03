@@ -64,7 +64,6 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     window.originalMix=mix().textContent;window.footerCells=[...detail.footer.cells];
     window.footerTargets=footerCells.map(c=>c.firstChild);window.footerText=footerCells.map(c=>c.textContent);
     window.scope=detail.data.value_authority.scope;window.revision=detail.data.revision;
-      detail.activity.tools.node.open=true;
       window.refreshNotices=[];
       window.outageReads=0;
       const readValuesDetail=detail.api;
@@ -90,7 +89,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
   }
   checks.push('Session Detail prompt/Complete-session CCost use compact grouped sections without coverage boilerplate and preserve prompt identifier scope');
   assert.equal(await evaluate(`detail.overview.root.contains(detail.context.root) &&
-    detail.historySection.root.contains(detail.scroll) && detail.activitySection.root.contains(detail.invocations.root) &&
+    detail.historySection.root.contains(detail.scroll) &&
     detail.invocations.root.nextElementSibling===detail.activity.root &&
     detail.root.querySelectorAll('.watch-session-summary').length===1 &&
     !detail.root.textContent.includes('Total CCost:')`),true);
@@ -99,7 +98,6 @@ module.exports = async ({evaluate, until, fixture, command}) => {
   assert.equal(await evaluate('mix().textContent===originalMix'),true);
   assert.deepEqual(await evaluate('[...detail.footer.cells].map(c=>c.textContent)'),await evaluate('footerText'));
   assert.equal(await evaluate('footerCells.every((c,i)=>c===detail.footer.cells[i] && c.firstChild===footerTargets[i])'),true);
-  assert.equal(await evaluate('detail.activity.tools.node.open'),true);
   assert.equal(await evaluate('detail.values.retained && detail.status.hidden && !detail.status.textContent'),true);
   assert.equal(await evaluate('refreshNotices.every(n=>n.hidden && !n.status && n.loader)'),true,
     'real HTTP qualified partial refresh never exposes an informational notice');
@@ -120,7 +118,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
   // allow that existing lane plus the ordinary 5s detail poll to recover.
   await until('detail.data.value_authority.scope!==scope', 60000);
   assert.equal(await evaluate('footerCells[5]!==detail.footer.cells[5]'),true);
-  checks.push('real HTTP full→partial→complete corrected withdrawal→recovery→outage→source epoch; qualified mix/footer retention, invalidation, stable footer nodes and Tool Calls expansion');
+  checks.push('real HTTP full→partial→complete corrected withdrawal→recovery→outage→source epoch; qualified mix/footer retention, invalidation and stable footer nodes');
   // Stop only the fixture view timer; the following cases deliberately supply
   // detached DTOs to the shipped renderer, not pretend source measurements.
   await evaluate(`clearTimeout(detail.timer);detail.attached=false;ReportView.setUnit('credits',detail.root);
