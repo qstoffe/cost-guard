@@ -70,6 +70,13 @@ function setup() {
     opened: value => {api.window = value; resolve(value);}, reject: () => reject(new Error('denied'))};
 }
 (async () => {
+  if (input.handoff) {
+    const test = setup();
+    test.controller.health({kind:'connected'});
+    const opened = test.controller.toggle(); test.opened(win()); await opened;
+    require('../fixtures/mini_capture_handoff.cjs')(test.controller, input.handoff, helpText);
+    return;
+  }
   const test = setup(), {controller, button, feedback, owner, api} = test;
   assert.equal(test.calls(), 0, 'no automatic opening or preference restore');
   controller.update(input); controller.health({kind: 'connected'});

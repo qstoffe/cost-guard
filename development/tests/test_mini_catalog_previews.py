@@ -4,6 +4,9 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -44,6 +47,83 @@ def observed_catalog(count, *, indexed=False):
 
 
 class MiniCatalogPreviewTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "optional JS VM unavailable")
+    def test_visible_history_survives_delayed_running_capture(self):
+        target = "root-0000"
+        start = NOW - 10_000
+        source = SyntheticMonthSource(3, 1, month_start_ms=start - 3_600_000)
+        source.snapshots[target] = make_root_snapshot(0, 1, month_start_ms=start)
+        source.snapshots = {key: replace(value, complete=True) for key, value in source.snapshots.items()}
+        now = NOW
+        catalog = SessionCatalog(clock_ms=lambda: now)
+        workers = ManualWorkers()
+        with tempfile.TemporaryDirectory() as directory:
+            config, selection, service, _ = make_service(directory, source, now_ms=now)
+            owner = WebWatchCoordinator(selection=selection, report_service=service, config=config,
+                service_factory=lambda at: make_service(directory, source, now_ms=at)[2], clock_ms=lambda: now)
+            owner.cards = WatchCards(workers, started_at_ms=start)
+
+            def observe():
+                observation = observe_catalog(source)
+                catalog.observe(observation)
+                owner.cards.catalog(observation)
+
+            def publish():
+                nonlocal now
+                now += 1
+                return project_live(owner.catalog_frame(catalog, owner.status_projection())).to_json()
+
+            def deliver(key):
+                capture, item = capture_rows(service, source.snapshots[key].root)
+                owner.cards.accept(CardResult(key, workers.jobs.pop(key), "rows",
+                    (capture, (), item.snapshot)), now)
+
+            try:
+                observe()
+                metadata = publish()
+                owner.cards.tick(now)
+                self.assertCountEqual(source.snapshots, workers.submissions)
+                for key in tuple(workers.jobs):
+                    deliver(key)
+                history = publish()
+                self.assertEqual((3, 1, 1), (source.load_count, source.catalog_count, source.batch_count))
+
+                restarted = SyntheticMonthSource(1, 2, month_start_ms=start, running_roots=1).snapshots[target]
+                latest = restarted.invocations[-1]
+                source.snapshots[target] = replace(restarted, source_revision="next", complete=True,
+                    invocations=(*restarted.invocations[:-1], replace(latest, tokens=replace(latest.tokens, input=200_000))))
+                observe()
+                pending = publish()
+                now += 2500
+                delayed = publish()
+                self.assertEqual([target], workers.submissions[3:], "one ordinary active read")
+                self.assertEqual((3, 2, 2), (source.load_count, source.catalog_count, source.batch_count))
+                deliver(target)
+                running = publish()
+                self.assertEqual((4, 2, 2), (source.load_count, source.catalog_count, source.batch_count))
+
+                snapshot = source.snapshots.pop(target)
+                observe()
+                removed = publish()
+                source.snapshots[target] = snapshot
+                observe()
+                publish()
+                owner.cards.accept(CardResult(target, workers.jobs.pop(target), "unavailable",
+                    http_failure(401, phase="capture")), now)
+                failed = publish()
+                source.observation_epoch = "replacement"
+                observe()
+                replaced = publish()
+            finally:
+                owner.close()
+
+        payload = dict(metadata=metadata, history=history, pending=pending, delayed=delayed,
+            running=running, replaced=replaced, removed=removed, failed=failed)
+        result = subprocess.run([shutil.which("node"), "development/tests/integration/mini_watch.cjs"],
+            cwd=Path(__file__).resolve().parents[2], input=json.dumps({"handoff": payload}),
+            text=True, encoding="utf-8", capture_output=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
     def test_refresh_keeps_catalog_preview_without_readmitting_a_removed_watch_root(self):
         source, catalog, _ = observed_catalog(1)
         with tempfile.TemporaryDirectory() as directory:

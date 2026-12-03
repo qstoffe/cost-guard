@@ -543,7 +543,8 @@ class WatchCards:
                 active.append((focal.at_ms, key, focal.event_id, self._card(entry, focal, now_ms)))
             if not focals and key in self.active_candidates and entry.verified_generation != entry.generation:
                 placeholder = WatchCard(key, entry.root.title or key, "", (), state="loading",
-                    session_context=retain_session_context(None, entry.last_context))
+                    session_context=retain_session_context(None, entry.last_context),
+                    pending_capture=not entry.terminal_failure)
                 active.append((entry.root.created_at_ms, key, "", placeholder))
         history = self.history.project(self, now_ms)
         pending = any(key in self.active_candidates and entry.latest_ms is None for key, entry in self.sessions.items())

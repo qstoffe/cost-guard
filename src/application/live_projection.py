@@ -75,6 +75,7 @@ def card(value, now_ms):
     context = value.session_context
     cost = value.session_cost
     return record(session_id=value.session_id, title=value.title, focal_id=value.focal_id,
+        **({"pending_capture": True} if value.pending_capture else {}),
         ongoing=None if value.ongoing is None else fields(value.ongoing, "phase wake_at_ms awaits"),
         terminal_status=value.terminal_status, terminal_until_ms=value.terminal_until_ms,
         **({'ordered_activity': record(activity_ms=value.activity_order_ms, activity_origin=value.activity_order_origin)}
