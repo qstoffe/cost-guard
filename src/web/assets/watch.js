@@ -115,6 +115,14 @@ const WatchView = (() => {
   }
   const invocationTime = (at, zone) =>
     ReportView.formatDateTime(at, ReportView.DateTimeMode.DATE_TIME_SECONDS, zone);
+  function invocationFacts(detail, zone) {
+    const created = detail.started_at_ms > 0 ? invocationTime(detail.started_at_ms, zone) : 'N/A';
+    return [
+      created === 'N/A' ? '' : `Tool-call creation: ${created}.`,
+      detail.outcome ? `Recorded outcome: ${detail.outcome}; source status: ${detail.recorded_status || 'unavailable'}.` : '',
+      detail.owner ? `${detail.owner} ${detail.agent_id}; prompt ${detail.prompt_number != null ? '#' + detail.prompt_number : detail.prompt_id || 'unavailable'}.` : '',
+    ].filter(Boolean);
+  }
   function drawShellTiming(job, detail, clock) {
     const timing = detail?.shell_timing;
     if (!timing) {
@@ -323,12 +331,8 @@ const WatchView = (() => {
         const call = group.jobs.get(detail.identity) || invocationDisclosure();
         call.node.className = 'watch-failed-call';
         group.jobs.set(detail.identity, call);
-        const created = detail.started_at_ms > 0 ? invocationTime(detail.started_at_ms, zone) : 'N/A';
         drawInvocation(call, `${item.outcome === 'cancelled' ? 'Cancelled' : 'Failed'} call ${index + 1} — ${item.tool_name}`, detail,
-          [created === 'N/A' ? '' : `Tool-call creation: ${created}.`,
-            detail.outcome ? `Recorded outcome: ${detail.outcome}; source status: ${detail.recorded_status || 'unavailable'}.` : '',
-            detail.owner ? `${detail.owner} ${detail.agent_id}; prompt ${detail.prompt_number != null ? '#' + detail.prompt_number : detail.prompt_id || 'unavailable'}.` : '',
-            detail.reason || 'Failure reason unavailable'].filter(Boolean).join(' '));
+          [...invocationFacts(detail, zone), detail.reason || 'Failure reason unavailable'].join(' '));
         calls.push(call.node);
       });
       for (const [id, call] of group.jobs) if (!identities.has(id)) {
@@ -361,44 +365,6 @@ const WatchView = (() => {
     }
     if (!wanted.length) wanted.push(row('empty', () => ({node: el('div', 'No tool calls')})).node);
     reconcile(target.list, [...wanted, ...tail]);
-  }
-  class HistoryActivity {
-    constructor(loadMore, {expanded = false} = {}) {
-      this.expanded = expanded;
-      this.root = el('div', undefined, 'watch-activity session-activity');
-      this.tools = disclosure(); this.skills = disclosure();
-      this.note = el('p', undefined, 'detail');
-      this.more = el('button', 'Load more failed / cancelled calls'); this.more.type = 'button';
-      this.more.addEventListener('click', loadMore);
-      ContextHelp.attach(this.tools.summary, 'All recorded session tool calls, not model requests. Red outcomes are a subset, not extra calls.');
-      ContextHelp.attach(this.skills.summary, 'Confirmed custom skill loads only. Missing historical proof is not inferred.');
-      this.root.append(this.tools.node, this.skills.node);
-      this.update(null);
-    }
-    update(value, zone) {
-      if (this.scope !== value?.scope) {
-        this.tools.node.open = this.skills.node.open = this.expanded && !!value;
-        drawTools(this.tools, [], [], [], [], 0, 'invalidated');
-      }
-      this.scope = value?.scope;
-      this.root.hidden = !value;
-      const groups = value?.counts || [], skills = value?.skills || [];
-      const total = groups.reduce((sum, pair) => sum + pair[1], 0);
-      const summary = [[`Tool Calls · ${total} tool calls`, '']];
-      if (value?.failed_or_cancelled_count) summary.push([` · ${value.failed_or_cancelled_count} failed / cancelled`, 'watch-activity-error']);
-      if (value && !value.complete) summary.push([' · partial recorded history', '']);
-      const remaining = Math.max(0, (value?.total || 0) - (value?.failures?.length || 0));
-      this.more.hidden = !remaining; this.more.disabled = false;
-      text(this.more, `Load more failed / cancelled calls (${remaining} remaining)`);
-      text(this.note, value?.unavailable ? `${value.unavailable} calls have unavailable source-qualified invocation details.` : '');
-      this.note.hidden = !this.note.textContent;
-      drawTools(this.tools, summary, groups, value?.outcomes || [], value?.failures || [], 0,
-        value ? 'observed' : 'invalidated', zone, true, [this.more, this.note]);
-      const parts = skill => [[skill.skill_id, ''], ...(skill.failed_count ?
-        [[` (${skill.failed_count} failed)`, 'watch-activity-error']] : [])];
-      drawDisclosure(this.skills, [[`Skills · ${skills.length} confirmed custom skills${value?.skills_partial ? ' · other skill origins unknown' : ''}`, '']],
-        skills.map(parts), 'No confirmed custom skills');
-    }
   }
   function drawRunningActivity(running, backgroundDetail, tool, verified, state, clock, options) {
     drawInvocations(running, tool?.running_tool ? `Running: ${tool.running_tool} ${display(tool, 'running_ms')}` : '',
@@ -829,6 +795,6 @@ const WatchView = (() => {
       this.accountCards.update(view);
     }
   }
-  return {View, ContextLine, HistoryActivity, LiveInvocations, historyNotice, finishedCards, retainContext, retainSummary,
-    costProjection, costGroups, promptDetails};
+  return {View, ContextLine, LiveInvocations, historyNotice, finishedCards, retainContext, retainSummary,
+    costProjection, costGroups, promptDetails, reconcile, invocationText, invocationFacts};
 })();

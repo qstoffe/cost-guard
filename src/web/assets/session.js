@@ -161,6 +161,126 @@ const SessionDetail = (() => {
     return {root, feedback};
   }
 
+  function activityCard(title) {
+    const part = section(title, 'session-activity-section');
+    const card = el('div', undefined, 'session-detail-card session-activity-card');
+    const summary = el('p', undefined, 'session-activity-summary');
+    const list = el('ul', undefined, 'session-activity-counts');
+    card.append(summary, list); part.root.append(card);
+    return {...part, card, summary, rows: {list, nodes: new Map()}};
+  }
+  function updateActivityRows(target, entries, create, update, remove) {
+    const next = new Map(), wanted = [];
+    for (const [key, value] of entries) {
+      const row = target.nodes.get(key) || create(key);
+      update(row, value);
+      next.set(key, row); wanted.push(row.node);
+    }
+    if (remove) for (const [key, row] of target.nodes) if (!next.has(key)) remove(row);
+    WatchView.reconcile(target.list, wanted);
+    target.nodes = next;
+  }
+  function updateActivityCounts(card, entries) {
+    updateActivityRows(card.rows, entries, name => {
+      const node = el('li'), count = el('span');
+      node.append(el('span', name), count);
+      return {node, count};
+    }, (row, value) => WatchView.invocationText(row.count, value));
+  }
+  function failureGroup() {
+    const node = el('li'), heading = el('h4'), omitted = el('p', undefined, 'detail');
+    const list = el('ol', undefined, 'session-activity-records');
+    node.append(heading, list, omitted);
+    return {node, heading, omitted, records: {list, nodes: new Map()}};
+  }
+  function failureRecord() {
+    const node = el('li'), reason = el('p');
+    const input = el('pre', undefined, 'watch-invocation'), facts = el('p', undefined, 'detail');
+    node.append(reason, input, facts);
+    return {node, reason, input, facts};
+  }
+  function clearFailureGroup(group) {
+    for (const record of group.records.nodes.values()) clearFailureRecord(record);
+  }
+  function clearFailureRecord(record) {
+    for (const field of [record.reason, record.input, record.facts]) WatchView.invocationText(field, '');
+  }
+  class Activity {
+    constructor(loadMore) {
+      this.root = el('div', undefined, 'session-detail-activity');
+      this.tools = activityCard('Tools');
+      this.skills = activityCard('Skills');
+      this.failureSection = el('div', undefined, 'session-activity-failures');
+      this.groups = {list: el('ul'), nodes: new Map()};
+      this.unavailable = el('p', undefined, 'detail');
+      this.more = el('button');
+      this.more.type = 'button'; this.more.addEventListener('click', loadMore);
+      this.failureSection.append(el('h3', 'Failed / cancelled calls'), this.groups.list, this.unavailable, this.more);
+      this.tools.card.append(this.failureSection);
+      this.root.append(this.tools.root, this.skills.root);
+      this.update(null);
+    }
+    feedback(pending) {
+      for (const [part, field] of [[this.tools, 'tools'], [this.skills, 'skills']]) {
+        ReportView.valueSlot(part.feedback, '', {pending, field});
+        part.summary.hidden = pending && !this.scope;
+      }
+    }
+    update(value, zone) {
+      if (this.scope !== value?.scope) {
+        for (const group of this.groups.nodes.values()) clearFailureGroup(group);
+        this.groups.nodes.clear();
+        this.tools.rows.nodes.clear();
+        this.skills.rows.nodes.clear();
+      }
+      this.scope = value?.scope;
+      const counts = value?.counts || [], skills = value?.skills || [];
+      const outcomes = value?.outcomes || [], failures = value?.failures || [];
+      const calls = counts.reduce((total, [, count]) => total + count, 0);
+      const failed = value?.failed_or_cancelled_count || 0;
+      const partial = value && !value.complete ? ' · partial recorded history' : '';
+      const toolSummary = calls ? `${calls} tool ${calls === 1 ? 'call' : 'calls'} · ${counts.length} ${counts.length === 1 ? 'tool' : 'tools'}` : 'No recorded tool calls';
+      const skillSummary = skills.length ?
+        `${skills.length} confirmed custom ${skills.length === 1 ? 'skill' : 'skills'}` : 'No confirmed custom skills';
+      WatchView.invocationText(this.tools.summary, value ?
+        toolSummary + (failed ? ` · ${failed} failed / cancelled` : '') + partial : 'Tool activity unavailable');
+      WatchView.invocationText(this.skills.summary, value ?
+        skillSummary + (value.skills_partial ? ' · other skill origins unknown' : '') + partial : 'Skill activity unavailable');
+      const outcomesByTool = new Map();
+      const groupKey = (name, outcome) => JSON.stringify([name, outcome]);
+      const groups = new Map();
+      for (const item of outcomes) {
+        const labels = outcomesByTool.get(item.tool_name) || [];
+        labels.push(`${item.count} ${item.outcome}`);
+        outcomesByTool.set(item.tool_name, labels);
+        groups.set(groupKey(item.tool_name, item.outcome), {item, records: []});
+      }
+      updateActivityCounts(this.tools, counts.map(([name, count]) =>
+        [name, [String(count), ...outcomesByTool.get(name) || []].join(' · ')]));
+      updateActivityCounts(this.skills, skills.map(skill =>
+        [skill.skill_id, skill.failed_count ? `${skill.failed_count} failed` : '']));
+      for (const call of failures)
+        groups.get(groupKey(call.tool_name, call.outcome || 'failed'))?.records.push([call.identity, call]);
+      updateActivityRows(this.groups, groups, failureGroup, (group, {item, records}) => {
+        WatchView.invocationText(group.heading, `${item.tool_name} · ${item.count} ${item.outcome}`);
+        const omitted = Math.max(0, item.count - records.length);
+        WatchView.invocationText(group.omitted, omitted ? `${omitted} individual ${omitted === 1 ? 'detail' : 'details'} not shown.` : '');
+        updateActivityRows(group.records, records, failureRecord, (record, call) => {
+          WatchView.invocationText(record.reason, call.reason ||
+            (call.outcome === 'cancelled' ? 'Cancellation reason unavailable' : 'Failure reason unavailable'));
+          WatchView.invocationText(record.input, call.text || '');
+          WatchView.invocationText(record.facts, [call.qualification, ...WatchView.invocationFacts(call, zone)].filter(Boolean).join(' '));
+        }, clearFailureRecord);
+      }, clearFailureGroup);
+      const remaining = Math.max(0, (value?.total || 0) - failures.length);
+      this.more.hidden = !remaining; this.more.disabled = false;
+      ReportView.text(this.more, `Load more failed / cancelled calls (${remaining} remaining)`);
+      WatchView.invocationText(this.unavailable, value?.unavailable ?
+        `Invocation details unavailable for ${value.unavailable} ${value.unavailable === 1 ? 'call' : 'calls'}.` : '');
+      this.failureSection.hidden = !failed;
+    }
+  }
+
   class HistoryViewport {
     constructor(scroll, table) {
       this.scroll = scroll;
@@ -230,11 +350,11 @@ const SessionDetail = (() => {
       this.context = new WatchView.ContextLine();
       this.invocations = new WatchView.LiveInvocations();
       this.activityLimit = 25;
-      this.activity = new WatchView.HistoryActivity(() => {
+      this.activity = new Activity(() => {
         if (this.busy) return;
         this.activityLimit += 25; this.activity.more.disabled = true;
         this.poll();
-      }, {expanded: true});
+      });
       this.overview = section('Session overview', 'session-detail-overview');
       this.overview.root.classList.add('session-detail-card');
       const totals = el('dl');
@@ -245,9 +365,6 @@ const SessionDetail = (() => {
         return [key, value];
       }));
       this.overview.root.append(totals, this.context.root);
-      this.activitySection = section('Tools and Skills', 'session-detail-activity');
-      this.activityEmpty = el('p', '', 'detail');
-      this.activitySection.root.append(this.invocations.root, this.activity.root, this.activityEmpty);
       this.historySection = section('Prompt history', 'session-detail-history');
       const scroll = el('div', undefined, 'sessions-table-pan session-history-pan');
       this.scroll = scroll;
@@ -271,7 +388,7 @@ const SessionDetail = (() => {
       if (this.quotaUsage) this.overview.root.append(this.quotaUsage.root);
       this.root.append(nav, title, el('p', 'Session ID: ' + id), this.activityAnnouncement, this.status,
         this.retry, this.liveActivityStatus, this.loader.root, this.overview.root, this.historySection.root,
-        this.activitySection.root);
+        this.invocations.root, this.activity.root);
       if (this.exporter) title.after(this.exporter.root);
       this.loading(); this.freshness();
     }
@@ -294,7 +411,7 @@ const SessionDetail = (() => {
       this.attached = false; this.generation++; clearTimeout(this.timer);
       this.flight?.controller.abort(); this.flight = null; this.busy = false;
       this.showActivityFeedback(null);
-      this.activity.update(null); this.activityLimit = 25;
+      this.activity.update(null); this.activity.root.hidden = true; this.activityLimit = 25;
       this.invocations.reset();
       if (this.data) this.data.activity = null;
       this.scroll.setAttribute('aria-busy', 'false'); this.loader.root.hidden = true;
@@ -592,7 +709,7 @@ const SessionDetail = (() => {
     }
     freshness() {
       if (!this.scroll) return;
-      for (const part of [this.historySection, this.overview, this.activitySection]) part.root.hidden = !this.data;
+      for (const part of [this.historySection, this.overview, this.activity]) part.root.hidden = !this.data;
       if (this.quotaUsage) this.quotaUsage.root.hidden = !this.data;
     }
     syncExport(data) {
@@ -662,12 +779,11 @@ const SessionDetail = (() => {
       const context = pending('context', block.session_context?.context_state === 'pending');
       const exporting = pending('export', this.exporter?.state === 'pending' || this.exporter?.nameState === 'pending');
       ReportView.valueSlot(this.historySection.feedback, '', {pending: history, field: 'prompt history'});
-      ReportView.valueSlot(this.activitySection.feedback, '', {pending: activity, field: 'tools and skills'});
+      this.activity.feedback(activity);
       ReportView.valueSlot(this.overview.feedback, '', {pending: context, field: 'session context'});
       ReportView.valueSlot(this.titleFeedback, '', {
         pending: history || promptValues || activity || metrics || context || exporting, field: 'session details'
       });
-      ReportView.text(this.activityEmpty, data.activity || activity ? '' : 'No recorded tool or skill activity is available.');
     }
     invalidateValues() {
       this.values.clear(); this.costs = null; this.costSource = null; this.data = null;

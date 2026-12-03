@@ -213,7 +213,7 @@ def main():
                 assert history.locator("th").all_text_contents() == [
                     "Prompt", "Model", "Calls", "Duration", "Ictx", "CCost", "Ictx CCost", "Extra CCost", "Token Mix %"]
                 assert history.locator("tfoot td").count() == 9
-                assert page.locator("#result h2").all_text_contents() == ["Session overview", "Prompt history", "Tools and Skills"]
+                assert page.locator("#result h2").all_text_contents() == ["Session overview", "Prompt history", "Tools", "Skills"]
                 assert page.locator(".sessions-catalog, .session-workspace-panel").count() == 0
                 expect(page.locator(".session-detail-overview").get_by_role("heading", name="Quota Usage")).to_be_visible()
                 check_prompt_model_help(page, history.locator("tbody tr").first)
