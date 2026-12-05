@@ -69,8 +69,11 @@ assert.equal(all(output, 'th').length, 9);
 assert.equal(all(output, 'input').length, 4);
 assert.equal(all(output, 'button').length, 11);
 const headings = all(output, 'h2');
-assert.deepEqual(headings.map(n => n.textContent), ['GitHub Reference Pricing(GitHub Copilot · View source)',
-  'Coding Benchmark – Cost per Task(Terminal-Bench 4.0 · Harbor Hub · View source)', 'More Coding Benchmarks']);
+assert.equal(headings[0].textContent, 'GitHub Reference Pricing(GitHub Copilot · View source)');
+assert.equal(headings[1].children[0].textContent, 'Coding Benchmark – Cost per Task');
+assert.equal(all(headings[1], 'a')[0].hidden, true, 'no edition claimed before first acquisition');
+assert.equal(all(headings[1], 'a')[0].href, undefined);
+assert.equal(headings[2].textContent, 'More Coding Benchmarks');
 assert.equal(headings[0].className, 'model-section-heading');
 assert.equal(headings[1].className, headings[0].className);
 for (const heading of headings.slice(0, 2)) {
@@ -292,7 +295,6 @@ assert.equal(JSON.stringify(state.models), referenceSort);
 const retainedSort = JSON.stringify(state.benchmark.sort); draw();
 assert.equal(JSON.stringify(state.benchmark.sort), retainedSort);
 assert.ok(state.benchmark.fetched.textContent.includes('Last fetched:'));
-assert.equal(all(state.benchmark.root, 'a')[0].href, 'https://hub.harborframework.com/datasets/terminal-bench/terminal-bench/4');
 state.benchmark.data = {...benchmark, rows: [benchmark.rows[0], benchmark.rows[1]].map((r, i) => ({...r,
   relative_cost: i ? '1.00000000000000000002' : '1.00000000000000000001', relative_text: '1.0x'}))};
 state.benchmark.sort = {index:3, direction:-1}; state.benchmark.draw();
@@ -342,4 +344,16 @@ assert.equal(bv.summary.textContent, 'Effort levels · None');
   await bv.load(async()=>({...benchmark,refreshing:false,unavailable:true}),true);
   assert.equal(bv.refresh.disabled,false);assert.ok(bv.status.textContent.includes('failed'));
   const retained=bv.data;await bv.load(async()=>{throw Error('offline');},true);assert.equal(bv.data,retained);
+  const fresh = vm.runInContext('new BenchmarkView.View()', context);
+  const heading = all(fresh.root, 'h2')[0], link = all(heading, 'a')[0];
+  const hub = 'https://hub.harborframework.com/orgs/terminal-bench/datasets/terminal-bench';
+  // No matched rows in either edition: provenance must not depend on a row-signature change.
+  for (const [version, slug] of [['4.0', '4-0-0'], ['4.10', '4-10-0']]) {
+    const url = `${hub}?leaderboard=${slug}&tab=leaderboard`;
+    await fresh.load(async()=>({...benchmark, rows:[], version, source_url:url}),true);
+    assert.equal(link.hidden, false);
+    assert.equal(link.href, url);
+    assert.equal(heading.textContent, `Coding Benchmark – Cost per Task(Terminal-Bench ${version} · Harbor Hub · View source)`);
+    assert.ok(helpText(heading.children[0]).startsWith(`Terminal-Bench ${version} results`));
+  }
 })().catch(error=>{console.error(error);process.exitCode=1;});

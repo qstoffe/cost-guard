@@ -1,7 +1,6 @@
 'use strict';
 // Independent retained table. Only same-origin prepared aggregates reach this view.
 const BenchmarkView = (() => {
-  const source = 'https://hub.harborframework.com/datasets/terminal-bench/terminal-bench/4';
   const names = ['Publisher', 'Model', 'Effort', 'Relative Task Cost', 'Solved'];
   const keys = ['publisher', 'model', 'effort', 'relative_cost', 'solved'];
   const helps = ['The matched GitHub catalog’s model developer/manufacturer.',
@@ -19,9 +18,10 @@ const BenchmarkView = (() => {
     constructor() {
       const el = ReportView.element;
       this.root = el('section', undefined, 'benchmark-section');
-      const heading = ReportView.modelHeading(ContextHelp.value(el('span', 'Coding Benchmark – Cost per Task'),
-        'Terminal-Bench 4.0 results depend on model, coding client and effort.\n\nThese are benchmark tasks, not your bills or predicted OpenCode costs.'),
-        'Terminal-Bench 4.0 · Harbor Hub', source);
+      this.title = el('span', 'Coding Benchmark – Cost per Task');
+      const heading = ReportView.modelHeading(this.title, 'Harbor Hub', '');
+      [this.sourceLabel, this.sourceLink] = heading.children[1].children;
+      this.showSource();
       const provenance = el('div', undefined, 'model-price-controls');
       this.fetched = el('span');
       this.refresh = el('button', 'Refresh benchmark');
@@ -68,6 +68,14 @@ const BenchmarkView = (() => {
       this.draw();
     }
     attach(parent) { if (this.root.parentNode !== parent) parent.append(this.root); }
+    showSource(version, sourceUrl) {
+      const name = version ? `Terminal-Bench ${version}` : 'Terminal-Bench';
+      ContextHelp.value(this.title, `${name} results depend on model, coding client and effort.\n\nThese are benchmark tasks, not your bills or predicted OpenCode costs.`);
+      ReportView.text(this.sourceLabel, sourceUrl ? `(${name} · Harbor Hub · ` : '(Harbor Hub');
+      if (sourceUrl) this.sourceLink.href = sourceUrl;
+      else this.sourceLink.removeAttribute('href');
+      this.sourceLink.hidden = !sourceUrl;
+    }
     controls(writable, api = this.api) {
       this.writable = writable; this.api = api;
       this.refresh.disabled = !writable || this.loading || this.manual || !!this.data.refreshing;
@@ -97,6 +105,9 @@ const BenchmarkView = (() => {
         if (this.flight !== flight) return;
         // Observation/progress is not row data. Keep rows, help and selection alive.
         const signature = JSON.stringify([data.rows, data.efforts]);
+        if (data.version !== this.data.version || data.source_url !== this.data.source_url) {
+          this.showSource(data.version, data.source_url);
+        }
         this.data = data;
         if (signature !== this.signature) { this.signature = signature; this.draw(); }
         ReportView.text(this.fetched, 'Last fetched: ' + (data.fetched_text || 'Unavailable'));

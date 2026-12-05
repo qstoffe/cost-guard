@@ -1,6 +1,6 @@
 'use strict';
 // Real layout and controls over frozen canonical synthetic data; no price arithmetic.
-(() => {
+(async () => {
   const checks = [];
   const check = (condition, name) => { if (!condition) throw new Error(name); checks.push(name); };
   const output = document.getElementById('result'), controls = document.getElementById('scope-controls');
@@ -52,7 +52,7 @@
       check(header(3).textContent === 'Release date ↓ 3', 'Shift Enter toggles tertiary direction');
       toggle(1, true);
        check(!names().includes('GPT-5.1') && header(1).textContent === 'Model ↑ 1', 'filter preserves custom sort');
-       state.benchmark.data = BENCHMARK; state.benchmark.draw();
+       await state.benchmark.load(async () => BENCHMARK, true);
        const benchmark = output.querySelector('.benchmark-table');
        check(output.querySelectorAll('h2').length === 3 && benchmark.tHead.rows[0].cells.length === 5, 'two independent tables plus More Coding Benchmarks');
         const more = output.querySelector('.more-benchmarks'), external = more.querySelector('a'), appearance = getComputedStyle(more);

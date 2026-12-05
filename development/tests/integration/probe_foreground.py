@@ -10,7 +10,7 @@ import unittest
 
 from playwright.sync_api import expect, sync_playwright
 
-from development.tests.fixtures.benchmark import page as benchmark_page, row as benchmark_row
+from development.tests.fixtures.benchmark import page as benchmark_page, payload, row as benchmark_row
 from development.tests.fixtures.compact_reports import ROOT, report_service
 from development.tests.fixtures.model_views import model_report
 from development.tests.fixtures.synthetic_month import SyntheticMonthSource
@@ -25,7 +25,7 @@ from src.application.session_detail import SessionDetails
 from src.application.session_epoch_page import sort_value
 from src.cache.session_projection import SESSIONS_DOMAIN, SORT_COLUMNS
 from src.cache.web_archive import ArchiveFact, WebArchive, source_partition
-from src.benchmarks import parse_pages
+from src.benchmarks import parse_payload
 from src.reports.models import ReportKind, SessionUsageRow
 from src.reports.session_summary import encode_summary
 from src.reports.watch_capture import capture_rows
@@ -321,8 +321,9 @@ class ForegroundTests(unittest.TestCase):
         lane = self.host.benchmark
         def publish(score):
             pages = [benchmark_page([benchmark_row(score=score)])]
-            snapshot = parse_pages(pages, self.now)
-            lane.cache.put(dict(schema=1, fetched_at_ms=self.now, pages=pages))
+            value = payload() | dict(fetched_at_ms=self.now, pages=pages)
+            snapshot = parse_payload(value)
+            lane.cache.put(value)
             lane.snapshot = snapshot
             lane._publish()
 
