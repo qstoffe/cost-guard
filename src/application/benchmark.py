@@ -4,6 +4,12 @@ from decimal import Decimal
 from src.analysis.timezones import DateTimeMode, format_date_time
 from src.reports.semantics import model_is_recent
 
+PUBLISHER_URLS = {
+    'Anthropic': ('https://www.anthropic.com',),
+    'OpenAI': ('https://openai.com',),
+    'Google': ('https://google.com', 'https://about.google'),
+}
+
 
 def reference_key(publisher, model):
     # Harbor's Anthropic model labels omit the Claude brand (official model URLs
@@ -16,7 +22,7 @@ def reference_key(publisher, model):
 
 def benchmark_view(snapshot, reference_rows=(), *, now_ms, timezone_id='UTC'):
     if snapshot is None:
-        return dict(fetched_at_ms=None, fetched_text='Unavailable', efforts=[], rows=[])
+        return dict(fetched_at_ms=None, fetched_text='Unavailable', version=None, source_url=None, efforts=[], rows=[])
     references = {}
     for row in reference_rows:
         key = reference_key(row['publisher'], row['model'])
@@ -24,10 +30,10 @@ def benchmark_view(snapshot, reference_rows=(), *, now_ms, timezone_id='UTC'):
     positive = [row.usd_per_task for row in snapshot.rows if row.usd_per_task is not None and row.usd_per_task > 0]
     cheapest = min(positive) if positive else None
     result = []
-    publishers = {'Anthropic': 'https://www.anthropic.com', 'OpenAI': 'https://openai.com', 'Google': 'https://google.com'}
+    version = snapshot.edition.label
     for row in snapshot.rows:
         key = reference_key(row.publisher, row.model)
-        matches = references.get(key, []) if publishers.get(row.publisher) == row.publisher_url.rstrip('/') else []
+        matches = references.get(key, []) if row.publisher_url.rstrip('/') in PUBLISHER_URLS.get(row.publisher, ()) else []
         if len(matches) != 1:
             continue
         reference = matches[0]
@@ -45,8 +51,8 @@ def benchmark_view(snapshot, reference_rows=(), *, now_ms, timezone_id='UTC'):
             usd_per_task=str(cost) if cost is not None else None, solved=str(row.solved), recent=bool(recent),
             relative_text=f'{relative:.1f}x' if relative is not None else 'N/A', usd_text=usd,
             solved_text=f'{row.solved:.1f}%',
-            task_help=f'Terminal-Bench 4.0 · Harbor Hub\nUSD/Task: {usd} per attempted task (failures included)',
+            task_help=f'Terminal-Bench {version} · Harbor Hub\nUSD/Task: {usd} per attempted task (failures included)',
             configuration_help=f'Coding Client: {row.client}\nSource date: {format_date_time(row.date, DateTimeMode.DATE)}'))
     efforts = sorted({row.effort or '' for row in snapshot.rows})
-    return dict(fetched_at_ms=snapshot.fetched_at_ms,
+    return dict(fetched_at_ms=snapshot.fetched_at_ms, version=version, source_url=snapshot.edition.source_url,
         fetched_text=format_date_time(snapshot.fetched_at_ms, DateTimeMode.DATE_TIME, timezone_id), efforts=efforts, rows=result)

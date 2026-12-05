@@ -3,7 +3,7 @@ import json
 from threading import RLock
 import time
 
-from src.benchmarks import fetch_snapshot, parse_pages, SOURCE_URL
+from src.benchmarks import fetch_snapshot, parse_payload
 from src.cache.benchmark import BenchmarkCache
 from src.application.projection import benchmark_view
 from src.reports import ReportRequest
@@ -35,12 +35,12 @@ class BenchmarkLane:
         self.started = 0
         self.failures = 0
         self.error = None
-        self.cached = self.cache.read()
-        if self.cached:
+        for value, legacy in self.cache.candidates():
             try:
-                self.snapshot = self._parse(self.cached)
+                self.snapshot = self._parse(value, legacy=legacy)
             except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-                self.cached = None
+                continue
+            break
         self._publish()
 
     def _publish(self):
@@ -51,16 +51,16 @@ class BenchmarkLane:
         if self.notify and self.published != prior:
             self.notify(('models',), ('benchmark',))
 
-    def _parse(self, value):
-        if value.get('schema') != 1 or value['fetched_at_ms'] > int(self.wall_clock() * 1000):
+    def _parse(self, value, *, legacy=False):
+        if value['fetched_at_ms'] > int(self.wall_clock() * 1000):
             raise ValueError('benchmark_cache_identity')
-        return parse_pages(value['pages'], value['fetched_at_ms'])
+        return parse_payload(value, legacy=legacy)
 
     def view(self, references=(), *, timezone_id='UTC'):
         self.requested = True
         snapshot, unavailable, refreshing = self.published
         value = benchmark_view(snapshot, references, now_ms=int(self.wall_clock() * 1000), timezone_id=timezone_id)
-        return dict(**value, source_url=SOURCE_URL, unavailable=unavailable, refreshing=refreshing)
+        return dict(**value, unavailable=unavailable, refreshing=refreshing)
 
     def refresh(self):
         """Coalesce manual demand, bypassing only automatic freshness/backoff."""
@@ -83,8 +83,10 @@ class BenchmarkLane:
                         raise ValueError('benchmark_unavailable')
                     value = state['result']['benchmark']
                     snapshot = self._parse(value)
+                    if self.snapshot and snapshot.edition.version < self.snapshot.edition.version:
+                        raise ValueError('benchmark_edition_rollback')
                     self.cache.put(value)
-                    self.cached, self.snapshot = value, snapshot
+                    self.snapshot = snapshot
                     self.failures, self.error = 0, None
                     self.next_due = now + 86400
                 except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):

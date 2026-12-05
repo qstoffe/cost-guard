@@ -33,7 +33,7 @@ from development.tests.fixtures.synthetic_month import make_root_snapshot
 from src.application import ReportApplication
 from src.application.projection import project
 from src.application.live_projection import project_live
-from src.benchmarks import parse_pages
+from src.benchmarks import parse_payload
 from src.cache import CacheDatabase, CacheRepository
 from src.reports import ReportKind, ReportService
 from src.sources.errors import SourceConcurrentChangeError
@@ -156,10 +156,12 @@ def fixture():
         host.live = SyntheticSessionsRuntime(root, clock_ms=lambda: int(time.time() * 1000), source=session_source)
         host.live.driver = None
         host.live.source_failure = None
-        board = payload()['pages']
-        for row, score in zip(board[0]['rows'], (9, 80, 100, 80, 0)):
+        board = payload()
+        board['fetched_at_ms'] = int(time.time() * 1000)
+        for row, score in zip(board['pages'][0]['rows'], (9, 80, 100, 80, 0)):
             row['metrics']['accuracy'] = score
-        host.benchmark.snapshot = parse_pages(board, int(time.time() * 1000))
+        host.benchmark.snapshot = parse_payload(board)
+        host.benchmark._publish()
         host.benchmark.next_due = float('inf')
         host.start()
         host.publish_ready()

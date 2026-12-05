@@ -81,7 +81,8 @@ async function probeIsolation({command, evaluate, until, id, mode, fixture, requ
       await mode('release');await fixture('benchmark-release');
       await wait('!current.loading && !current.benchmark.manual && !current.benchmark.loading');
       assert.equal(await read(`probePriceRows.every((n,i)=>n===document.querySelector('.overview-model-table').tBodies[0].rows[i])&&probeRows.every((n,i)=>n===current.benchmark.body.rows[i])`),true);
-      assert.equal(await read(`document.querySelector('.model-price-controls [role="status"]').textContent.includes('failed')`),priceFails);
+      assert.equal(await read(`document.querySelector('.model-price-controls [role="status"]').textContent`),
+        priceFails ? 'Could not load. Try again.' : '');
       assert.equal(await read(`current.benchmark.status.textContent.includes('failed')`),!priceFails);
       assert.equal(await read(`document.getElementById('notice').textContent===''`),true,'source failures stay local');
       observations.push({label:priceFails?'price-fail-harbor-success':'price-success-harbor-fail',...await fixture('models-status'),benchmark:await fixture('benchmark-status')});

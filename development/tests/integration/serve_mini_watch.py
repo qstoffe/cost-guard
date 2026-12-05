@@ -98,18 +98,19 @@ def main():
             host.database_sizes = partial(database_sizes, selection, None, archive=archive)
         # All browser-fixture modes are offline/synthetic, including the optional lane.
         from development.tests.fixtures.benchmark import payload
-        from src.benchmarks import parse_pages
-        host.benchmark.snapshot = parse_pages(payload()['pages'], int(time.time() * 1000))
+        from src.benchmarks import parse_payload
+        host.benchmark.snapshot = parse_payload(payload() | dict(fetched_at_ms=int(time.time() * 1000)))
         host.benchmark.next_due = float('inf')
         if sys.argv[2:] == ['--models-refresh']:
             from development.tests.fixtures.models_refresh import BenchmarkRefreshJobs, benchmark_payload
             host.benchmark.jobs.close()
             host.benchmark.jobs = BenchmarkRefreshJobs()
-            host.benchmark.snapshot = parse_pages(benchmark_payload()['pages'], int(time.time() * 1000))
+            host.benchmark.snapshot = parse_payload(benchmark_payload())
             prepared_benchmark = host.benchmark.view
             # This controlled host uses manual report jobs, not a production dispatcher.
             host.benchmark.view = lambda references=(), timezone_id='UTC': prepared_benchmark(
                 jobs.references(), timezone_id=timezone_id)
+        host.benchmark._publish()
         if sys.argv[2:] == ['--history-demand']:
             from src.web.dispatch import DataDispatcher
             # Real authenticated lease registry, but no source/provider or finite warming owner.

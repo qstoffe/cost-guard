@@ -9,18 +9,19 @@ MAX_BYTES = 2 * 1024 * 1024
 
 class BenchmarkCache:
     def __init__(self, root):
-        self.path = Path(root) / 'cache' / 'terminal-bench-4-v1.json'
+        directory = Path(root) / 'cache'
+        self.path = directory / 'terminal-bench-v2.json'
+        self.legacy_path = directory / 'terminal-bench-4-v1.json'
 
-    def read(self):
-        try:
-            with self.path.open('rb') as stream:
-                data = stream.read(MAX_BYTES + 1)
-            if len(data) > MAX_BYTES:
-                return None
-            value = json.loads(data)
-            return value if value.get('schema') == 1 else None
-        except (OSError, ValueError, AttributeError, RecursionError):
-            return None
+    def candidates(self):
+        for path, legacy in ((self.path, False), (self.legacy_path, True)):
+            try:
+                with path.open('rb') as stream:
+                    data = stream.read(MAX_BYTES + 1)
+                if len(data) <= MAX_BYTES:
+                    yield json.loads(data), legacy
+            except (OSError, ValueError, RecursionError):
+                continue
 
     def put(self, value):
         data = json.dumps(value, allow_nan=False, separators=(',', ':')).encode('utf-8')

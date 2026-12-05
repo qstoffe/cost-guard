@@ -9,8 +9,8 @@ import unittest
 
 from development.tests.fixtures.compact_reports import Availability, rendered, report_service
 from development.tests.fixtures.model_views import model_report
-from development.tests.fixtures.benchmark import page, payload, references, row as benchmark_run
-from src.benchmarks import parse_pages
+from development.tests.fixtures.benchmark import OLD, page, payload, references, row as benchmark_run
+from src.benchmarks import parse_pages, parse_payload
 from src.application.projection import benchmark_view
 from src.application.projection import project
 from src.domain import ModelPricing, ModelRef, PricingTier
@@ -91,11 +91,11 @@ class ModelsTests(unittest.TestCase):
                 ('Microsoft', 'MAI-Code-1.1-Flash', 'high'), ('Microsoft', 'MAI Code 2 Flash', 'max')], 1):
             run = benchmark_run(index, model=name, effort=effort, cost=330 * index)
             run['metadata']['model_org'] = dict(label=publisher, url={
-                'Google': 'https://google.com', 'OpenAI': 'https://openai.com',
+                'Google': 'https://about.google' if index == 2 else 'https://google.com', 'OpenAI': 'https://openai.com',
                 'Microsoft': 'https://www.microsoft.com'}[publisher])
             runs.append(run)
         now = 1794182400000
-        benchmark = benchmark_view(parse_pages([page(runs)], now), view['model_catalog']['rows'], now_ms=now)
+        benchmark = benchmark_view(parse_pages([page(runs)], now, OLD), view['model_catalog']['rows'], now_ms=now)
 
         result = subprocess.run(['node', 'development/tests/integration/web_models.cjs'],
             input=json.dumps(dict(view=view, benchmark=benchmark, reviewed=True)),
@@ -186,7 +186,7 @@ class ModelsTests(unittest.TestCase):
                     if shutil.which("node"):
                         result = subprocess.run(["node", "development/tests/integration/web_models.cjs"],
                             input=json.dumps(dict(view=dto, order=full_names, fallback=fallback,
-                                benchmark=benchmark_view(parse_pages(payload()['pages'], 1794182400000), references(), now_ms=1794182400000))),
+                                benchmark=benchmark_view(parse_payload(payload()), references(), now_ms=1794182400000))),
                             cwd=ROOT, capture_output=True, text=True, timeout=10)
                         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
