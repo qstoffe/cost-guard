@@ -147,14 +147,15 @@ class PeriodCCostIndex:
         self._populate(canonical, values, clues, account_only=account_only, timeline=timeline_valuation is not None)
 
     @classmethod
-    def archived_timeline(cls, entries, valuation, *, timeline_accounts):
+    def archived_timeline(cls, entries, valuation, *, timeline_accounts, value_entries=None):
         """Build estimated timeline and exact native-month series from the same requests."""
         canonical = tuple(entry for entry in unique_usage(entries, shared_history=True) if _eligible(entry, True))
         clues = _account_clues(canonical, timeline_accounts)
         timeline, month = cls.__new__(cls), cls.__new__(cls)
         timeline._initialize()
         month._initialize()
-        for entry, value in zip(canonical, valuation(canonical)):
+        values = (value_entries or valuation)(canonical)
+        for entry, value in zip(canonical, values):
             timeline._add(entry, value, clues, account_only=True, timeline=True)
             # Month has no estimated attribution or missing-category fallback.
             month._add(entry, _reference_request_cost(entry, valuation.reference), {},
@@ -233,8 +234,9 @@ def _eligible(entry, account_only):
 def _reference_request_cost(entry, reference):
     """Only the reference subtotal and coverage consumed by prefix sums."""
     tokens = entry.tokens
-    complete = all(name in tokens.known_fields for name in MIX_FIELDS)
-    amount = reference(entry.model, tokens) if tokens.total or not complete else Decimal(0)
+    counters_complete = all(name in tokens.known_fields for name in MIX_FIELDS)
+    amount = reference(entry.model, tokens) if tokens.total or not counters_complete else Decimal(0)
+    complete = counters_complete and not entry.request_in_progress
     if amount is None:
         return ComparisonCost(observed_requests=1, source_complete=complete)
     amount = Decimal(amount)

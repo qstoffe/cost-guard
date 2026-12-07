@@ -11,6 +11,7 @@ from src.application.contracts import ObjectValue, record
 from src.application.projection import identity
 from src.domain.session_tree import root_activity
 from src.pricing.catalog import PricingCatalog
+from .account_timeline_accrual import AccountTimelineAccrual
 
 
 def history_roster(entries, current):
@@ -33,6 +34,7 @@ def history_roster(entries, current):
 class ArchivedAccountTimeline:
     def __init__(self, usage):
         self.usage = usage
+        self.accrual = AccountTimelineAccrual(usage.archive)
         self.index = self.month_index = self.index_key = None
         self.roster_key = self.reference = self.reference_signature = None
         self.roster = ()
@@ -44,6 +46,7 @@ class ArchivedAccountTimeline:
              source_available=False, progress_roots=None, defer_while_loading=frozenset(), **_):
         if not self.usage.archive.path.is_file():
             return {}, True, False
+        self.accrual.refresh()
         cursor, facts, more = self.usage.snapshot(seconds=0.8 if defer_while_loading else 0.2)
         deferred = defer_while_loading if more else frozenset()
         periods = tuple(name for name in periods if name not in deferred)
@@ -70,12 +73,16 @@ class ArchivedAccountTimeline:
                 # estimates or coverage. Avoid eviction in full history scans.
                 self.reference = lru_cache(maxsize=None)(catalog.reference_valuation)
                 self.reference_signature = catalog.analysis_signature
-            valuation = TimelineValuation(catalog, reference=self.reference)
+            self.valuation = TimelineValuation(catalog, reference=self.reference)
             self.index, self.month_index = PeriodCCostIndex.archived_timeline(
-                entries, valuation, timeline_accounts=candidates)
+                entries, self.valuation, timeline_accounts=candidates, value_entries=self.valuation.settled)
             self.index_key = index_key
+        captured = self.accrual.snapshot(facts, cursor)
+        (index, month_index), live_entries = self.accrual.project(captured, index_key, facts,
+            (self.index, self.month_index), self.valuation, candidates)
         months = {item.key: item.month for item in roster}
-        display_roster = tuple(replace(item, month=months.get(item.key)) for item in self.roster)
+        chart_roster = history_roster(live_entries, self.roster) if live_entries else self.roster
+        display_roster = tuple(replace(item, month=months.get(item.key)) for item in chart_roster)
         sessions, root_by_session = (observation.sessions, observation.root_by_session) if observation else ((), {})
         activity = root_activity(sessions, root_by_session)
         first = {}
@@ -93,6 +100,11 @@ class ArchivedAccountTimeline:
         historical = {key: span for key, span in spans.items() if key in waiting_keys and key not in live_progress}
         gaps = tuple((item.first_ms, item.last_ms + 1) for item in migration_gap.sessions
                      ) if migration_gap and migration_gap.has_gap else ()
+        # A stopped or inaccessible root may never acquire a ready fact. Its
+        # last observed consumption is usable but cannot qualify complete bars.
+        accrued_gaps = tuple((entry.completed_at_ms, entry.completed_at_ms + 1)
+                             for (root, _), (_, entries) in captured if root not in waiting_keys
+                             for entry in entries)
         stamps = {key: tuple(entry.completed_at_ms for entry in fact.accounts or ()
                             if 0 < entry.completed_at_ms <= now_ms)
                    for key, fact in facts.items()}
@@ -106,9 +118,9 @@ class ArchivedAccountTimeline:
                 key not in refresh_roots or not any(at >= start for at in stamps.get(key, ())))]
             if more or initial:
                 self.initial_periods.add(name)
-            value = timeline_view(name, now_ms, zone, display_roster, self.index, first_covered_ms=oldest,
-                   gaps=gaps + unavailable, pending=waiting, initial_pending=initial,
-                  price_revision=catalog.diagnostic_signature, month_index=self.month_index)
+            value = timeline_view(name, now_ms, zone, display_roster, index, first_covered_ms=oldest,
+                    gaps=gaps + unavailable + accrued_gaps, pending=waiting, initial_pending=initial,
+                   price_revision=catalog.diagnostic_signature, month_index=month_index)
             progress = dict(cached=sum(any(at >= start for at in times) for times in stamps.values()),
                               complete=source_available and name not in self.initial_periods, remaining=None,
                               recovering=not source_available,

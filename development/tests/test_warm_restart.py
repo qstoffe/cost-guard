@@ -807,6 +807,79 @@ class DisplayHistoryTests(unittest.TestCase):
         self.assertFalse(daily.total.source_complete)
         self.assertFalse(daily.prompt_count_complete)
 
+    def test_running_account_chart_reconciles_child_usage_and_final_request_clock(self):
+        from decimal import Decimal
+        from src.analysis.account_timeline import PERIODS
+        from src.cache.web_archive import ACCOUNT_ACCRUAL
+        from src.domain import TokenUsage
+        from src.reports.web_history_evidence import DOMAIN
+        from src.watch.account_timeline_projection import ArchivedAccountProjection
+
+        midnight = NOV_5 + 18 * 3_600_000  # 23:00 UTC is midnight in Stockholm in November.
+        self.now = midnight - 120_000
+        source = self.source(1, 1, today_roots=1, running_roots=1, children_per_root=1, now_ms=self.now)
+        key, snapshot = next(iter(source.snapshots.items()))
+        parent, child = snapshot.invocations
+        primary, delegate = (subscription('github-copilot', owner) for owner in ('primary', 'delegate'))
+        parent = replace(parent, account_ref=primary.ref, cost=None)
+        child = replace(child, account_ref=delegate.ref, cost=None, tokens=TokenUsage(input=1_000_000))
+        roster = account_roster(projected(primary, delegate))
+        archive, catalog = self.restore('one')
+        charts = ArchivedAccountProjection(archive)
+        self.addCleanup(charts.close)
+
+        def capture(revision, tokens, *, finish=None):
+            root = replace(snapshot.root, active=finish is None, updated_at_ms=self.now)
+            messages = tuple(replace(message, completed_at_ms=finish, finish_reason='stop')
+                             if finish and message.message_id == parent.message_id else message
+                             for message in snapshot.messages)
+            source.snapshots[key] = replace(snapshot, root=root, sessions=(root, snapshot.sessions[1]),
+                messages=messages, invocations=(replace(parent, tokens=tokens, completed_at_ms=finish,
+                    finish_reason='stop' if finish else None), child), source_revision=revision)
+            observation = observe_catalog(source, include_archived_revisions=True)
+            catalog.observe(observation)
+            if finish:
+                service = report_service(source, self.cache, self.now, self.pricing)
+                terminal, _ = capture_rows(service, root, fresh=source.snapshots[key])
+                publish_verified_capture(catalog, source.snapshots[key], terminal)
+            self.tick(catalog, source)
+            if finish:
+                # Finalization can require its own qualified capture after the Live transition.
+                self.tick(catalog, source)
+            self.assertEqual(bool(finish), bool(list(archive.history_rows(DOMAIN))))
+            views, _, _ = charts.step(source_scope(source), observation, PERIODS, roster, 'Europe/Stockholm',
+                self.pricing.catalog, lambda: None, None, self.now, live_roots=set() if finish else {key},
+                source_available=True, archive_revision=archive.generation(DOMAIN),
+                accrual_revision=archive.generation(ACCOUNT_ACCRUAL))
+            return {period: view.to_json()['series'] for period, view in views.items()}
+
+        # Reference price is USD 1 per million input tokens. A started request with
+        # no counters must not borrow the already-completed child's measured usage.
+        for revision, tokens, expected in (
+                ('no-counters', TokenUsage(known_fields=()), 0),
+                ('accruing', TokenUsage(input=2_000_000), 200),
+                ('repeat', TokenUsage(input=2_000_000), 200),
+                ('more', TokenUsage(input=4_000_000), 400)):
+            self.now += 6000
+            with self.subTest(revision=revision):
+                views = capture(revision, tokens)
+                self.assertEqual(set(PERIODS), set(views))
+                for period, rows in views.items():
+                    totals = [Decimal(r['total']['amount']) if r['total'] else 0 for r in rows]
+                    self.assertEqual([expected, 100], totals, period)
+
+        self.now = midnight + 1000
+        views = capture('settled', TokenUsage(input=5_000_000), finish=self.now)
+        for period, (primary_row, child_row) in views.items():
+            if period == 'today':
+                self.assertEqual([500, 0], [Decimal(r['total']['amount']) for r in (primary_row, child_row)])
+            else:
+                # The new completion clock moves the parent's single charge; not the child's.
+                self.assertEqual([500, 100], [Decimal(r['total']['amount']) for r in (primary_row, child_row)])
+                current = 5 if period == 'month' else -1  # November 6
+                self.assertEqual([0, 500, 100, 0], [Decimal(row['points'][day]['amount'])
+                    for row in (primary_row, child_row) for day in (current - 1, current)])
+
     def test_running_and_today_precede_old_all_time_work_without_starvation(self):
         source = self.source(20, 1, today_roots=2, now_ms=NOV_5, running_roots=1)
         _, catalog = self.restore('one')

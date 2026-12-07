@@ -67,6 +67,7 @@ def trace_entries(
             root_session_id=snapshot.root.session_id,
             invocation_id=invocation.invocation_id,
             parent_session_id=parents.get(invocation.session_id),
+            request_in_progress=not (invocation.completed_at_ms or invocation.step_part_id or invocation.finish_reason),
         ))
     return tuple(sorted(result, key=lambda item: (item.completed_at_ms, item.sort_order)))
 

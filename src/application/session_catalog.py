@@ -108,6 +108,8 @@ class SessionCatalog:
         self.report_live = {}
         self.report_live_costs = {}
         self.archive_rejections = {}
+        self.accrual_inventory = None
+        self.accrual_inventory_day = None
         self.archive_attempts = 0
         self.archive_revision = 0
         self.archive_retry_at = 0
@@ -349,6 +351,14 @@ class SessionCatalog:
             self.observed = self.clock()
             self.observed_ms = now_ms
             if self.archive is not None:
+                # All chart periods fit inside 32 days, including local time
+                # changes. Retained evidence stays qualified until ready or
+                # outside every current period, even if a root never settles.
+                day = now_ms // 86_400_000
+                if self.archive_target and ((self.archive_target, day) != self.accrual_inventory_day
+                        or previous_roots.keys() - self.roots.keys()):
+                    self.accrual_inventory = self.archive_target, self.roots, now_ms, day
+                    self.accrual_inventory_day = self.archive_target, day
                 self._restore_archived_rows()
                 self._record_history_pending()
 
@@ -551,7 +561,8 @@ class SessionCatalog:
             if scope is not None and (self.last_observation.source_epoch != scope[2]
                                       or self.archive.partition != scope_partition(scope)):
                 return False
-            return self._next_history() is not None or any(
+            return (self.archive.loaded and self.accrual_inventory is not None
+                    or self._next_history() is not None) or any(
                 self._eligible(key) for key in self._archive_urgent() & self.roots.keys())
 
     def index_failed(self, reason='index_unavailable', *, terminal=False):
@@ -653,6 +664,18 @@ class SessionCatalog:
                     self._record_history_pending()
             self.timezone_id = service.timezone_id
             self.unit = service.config.get("ccostDisplayUnit", "credits")
+            inventory = self.accrual_inventory
+            if (inventory is not None and inventory[0] == scope_partition(scope)
+                    and self.archive.loaded and self.state == 'observed'):
+                self.accrual_inventory = None
+            else:
+                inventory = None
+        if inventory is not None:
+            partition, roots, observed_ms, day = inventory
+            if not self.archive.retire_accrual(partition, roots, observed_ms, (day - 32) * 86_400_000):
+                with self.lock:
+                    if self.accrual_inventory is None:
+                        self.accrual_inventory_day = None  # Retry on a new source observation.
         start = self.clock()
         with self.lock:
             targets = pages.targets(self) if pages is not None else ()
@@ -740,6 +763,9 @@ class SessionCatalog:
                     facts = prepare_archive_facts(service, item)
                     if facts is not None:
                         unqualified = False
+                        usage, detail = facts
+                        usage = self.archive.reconcile_ready_accrual(partition, key, captured_at, usage)
+                        facts = usage, detail
                         if fresh_snapshots:
                             # The isolated V2 reader already checked the tree
                             # after messages. Recheck identity without global discovery.
@@ -766,6 +792,7 @@ class SessionCatalog:
                         self.failure_reasons[key] = (str(error.code) if isinstance(error, SourceError) else
                             'pricing_unavailable' if isinstance(error, PricingUnavailableError) else 'scalar_worker_failed')
             else:
+                accrued = None
                 with self.lock:
                     if (key in self.roots and root.provenance == self.roots[key].provenance
                             and epoch == self.last_observation.source_epoch
@@ -797,6 +824,9 @@ class SessionCatalog:
                                 self.failure_counts.pop(key, None)
                                 self.failure_reasons.pop(key, None)
                             if self.archive is not None:
+                                if not saved and evidence and partition and isinstance(actual, str) and (
+                                        active or row.running or finalizing or key in self.live_owned):
+                                    accrued = evidence[0].bundle.trace_entries
                                 if active and evidence and evidence[0].snapshot.complete:
                                     first = min((prompt.prompt_time_ms for prompt in evidence[0].bundle.prompts
                                                  if 0 < prompt.prompt_time_ms <= captured_at), default=None)
@@ -827,6 +857,8 @@ class SessionCatalog:
                             self.failure_counts[key] = self.failure_counts.get(key, 0) + 1
                             self.failure_reasons[key] = ('snapshot_revision_mismatch' if fresh_snapshots else
                                                          'concurrent_source_change')
+                if accrued is not None:
+                    self.archive.save_accrued(partition, key, actual, captured_at, accrued)
             finally:
                 with self.lock:
                     if (self.archive is not None and key in self.roots

@@ -6,10 +6,11 @@ import logging
 import sqlite3
 from uuid import uuid4
 
+from src.analysis.account_accrual import has_accrued_usage, reconcile_accrual
 from src.analysis.cache import decode_trace_entry
 from src.analysis.metric_evidence import EMPTY_HISTORY
 from src.cache.session_projection import HISTORICAL_QUALIFIERS, SESSIONS_DOMAIN, TERMINAL_HIGHLIGHT_MS
-from src.cache.web_archive import ArchiveFact
+from src.cache.web_archive import ACCOUNT_ACCRUAL, ArchiveFact
 from src.reports import web_history_evidence
 from src.reports.models import ReportKind, ReportProjection, SessionUsageRow
 from src.reports.session_models import backfill_efforts, needs_effort_backfill
@@ -172,8 +173,44 @@ class SessionArchive:
         except (OSError, sqlite3.Error):
             LOG.warning('live_prompt_range_write_unavailable')
 
+    def save_accrued(self, partition, key, revision, observed_ms, entries):
+        entries = tuple(map(web_history_evidence.account_entry, entries))
+
+        def reconcile(raw):
+            try:
+                previous = tuple(map(decode_trace_entry, json.loads(raw)['account_usage'])) if raw is not None else ()
+            except (KeyError, TypeError, ValueError, InvalidOperation):
+                previous = ()
+            accrued = tuple(entry for entry in reconcile_accrual(previous, entries)
+                            if 0 < entry.completed_at_ms <= observed_ms)
+            if previous or any(map(has_accrued_usage, accrued)):
+                return dict(account_usage=web_history_evidence.encode_account_entries(accrued))
+            return None
+
+        try:
+            self.storage.publish_account_accrual(partition, key, revision, observed_ms, reconcile)
+        except (sqlite3.Error, OSError, ValueError):
+            LOG.warning('account_accrual_write_unavailable')
+
+    def reconcile_ready_accrual(self, partition, key, observed_ms, usage):
+        # The catalog's single capture lane is the only accrual writer. Prepare
+        # this before reacquiring the catalog lock for the ready transaction.
+        _, facts = self.storage.history_item(ACCOUNT_ACCRUAL, key, 0)
+        previous = next((fact for _, fact in facts
+                         if fact.partition == partition and fact.observed_ms <= observed_ms), None)
+        if previous is None:
+            return usage
+        try:
+            old = tuple(map(decode_trace_entry, previous.value['account_usage']))
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            return usage
+        entries = tuple(map(decode_trace_entry, usage.value['account_usage']))
+        accounts = reconcile_accrual(old, entries, settled=True)
+        return replace(usage, value={**usage.value, 'account_usage': web_history_evidence.encode_account_entries(accounts)})
+
     def save(self, partition, key, revision, row, observed_ms, dependencies, models, usage, detail):
         try:
+            usage = replace(usage, observed_ms=observed_ms)
             return self.storage.publish_session(partition, {
                 DOMAIN: {key: ArchiveFact(revision, observed_ms, dict(
                     row=encode_summary(row), dependencies=dependencies, models=models,
@@ -181,9 +218,17 @@ class SessionArchive:
                 web_history_evidence.DOMAIN: {key: usage},
                 detail_archive.DOMAIN: {key: detail},
             }, key, sort_values(row),
-                row.last_activity_ms, row.activity_latest_ms, run=self.run)
+                row.last_activity_ms, row.activity_latest_ms, run=self.run, settle_account_accrual=True)
         except (sqlite3.Error, OSError, ValueError):
             LOG.warning('session_archive_write_unavailable')
+            return False
+
+    def retire_accrual(self, partition, roots, observed_ms, cutoff):
+        try:
+            self.storage.retire_account_accrual(partition, roots, observed_ms, cutoff)
+            return True
+        except (sqlite3.Error, OSError):
+            LOG.warning('account_accrual_retirement_unavailable')
             return False
 
     def update_runtime(self, *, state, terminal, reset_pending, pending, live):
