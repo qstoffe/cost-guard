@@ -53,6 +53,9 @@ class UnreadableHistoryFact:
     history_rank: tuple[int, str, str]
 
 
+ACCOUNT_ACCRUAL = 'account-accrual/1'
+
+
 class WebArchive:
     def __init__(self, directory, *, previous_directory=None, retire_previous=False, notify_sessions=None,
                  schedule_session_expiries=None, retain_writer=False, retain_session_readers=False):
@@ -82,6 +85,10 @@ class WebArchive:
     def generation(self, domain):
         with self._lock:
             return self._generations.get(domain, 0)
+
+    def generations(self, *domains):
+        with self._lock:
+            return tuple(self._generations.get(domain, 0) for domain in domains)
 
     def note_publication(self, domains, *, session_times=None):
         with self._lock:
@@ -401,10 +408,50 @@ class WebArchive:
             return False
         return self._publish_batch(partition, domains)
 
-    def publish_session(self, partition, domains, item, keys, last_at, latest_at, *, run=None):
+    def publish_account_accrual(self, partition, item, revision, observed_ms, reconcile):
+        key = partition, ACCOUNT_ACCRUAL, item, EVIDENCE_ENVELOPE
+        with self._connect(write=True) as db:
+            db.execute('BEGIN IMMEDIATE')
+            ready = db.execute('''SELECT observed_ms FROM ready_sessions WHERE item=? AND partition=?''',
+                               (item, partition)).fetchone()
+            if ready is not None and ready[0] >= observed_ms:
+                return
+            previous = db.execute('''SELECT observed_ms, value FROM facts
+                WHERE partition=? AND domain=? AND item=? AND algorithm=?''', key).fetchone()
+            if previous is not None and previous[0] > observed_ms:
+                return
+            value = reconcile(previous[1] if previous is not None else None)
+            if value is None:
+                return
+            raw = json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(',', ':'))
+            changed = self._save_fact(db, (*key, revision, observed_ms, raw))
+        if changed:
+            self.note_publication((ACCOUNT_ACCRUAL,))
+
+    def retire_account_accrual(self, partition, roots, observed_ms, cutoff):
+        with self._connect(write=True) as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = db.execute('''SELECT partition, domain, item, algorithm, observed_ms FROM facts
+                WHERE domain=? AND (partition=? OR observed_ms<?)''',
+                (ACCOUNT_ACCRUAL, partition, cutoff)).fetchall()
+            retired = [row[:4] for row in rows if row[4] < cutoff or (
+                row[0] == partition and row[2] not in roots and row[4] <= observed_ms)]
+            for key in retired:
+                self._delete_fact(db, key)
+        if retired:
+            self.note_publication((ACCOUNT_ACCRUAL,))
+
+    @staticmethod
+    def _delete_fact(db, key):
+        db.execute('DELETE FROM facts WHERE partition=? AND domain=? AND item=? AND algorithm=?', key)
+        db.execute('DELETE FROM fact_cursors WHERE partition=? AND domain=? AND item=? AND algorithm=?', key)
+
+    def publish_session(self, partition, domains, item, keys, last_at, latest_at, *, run=None,
+                        settle_account_accrual=False):
         if not partition:
             return False
-        return self._publish_batch(partition, domains, ready_session=(item, keys, last_at, latest_at, run))
+        return self._publish_batch(partition, domains, ready_session=(item, keys, last_at, latest_at, run),
+                                   settle_account_accrual=settle_account_accrual)
 
     def unindexed_session_facts(self):
         with self._connect() as db:
@@ -508,7 +555,23 @@ class WebArchive:
         with self._connect(write=True) as db:
             session_projection.close_runtime(db, run)
 
-    def _publish_batch(self, partition, domains, *, ready_session=None, committed=None):
+    @staticmethod
+    def _save_fact(db, value):
+        changed = db.execute('''INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(partition, domain, algorithm, item) DO UPDATE SET
+                revision=excluded.revision, observed_ms=excluded.observed_ms, value=excluded.value
+            WHERE facts.revision<>excluded.revision OR facts.value<>excluded.value''', value).rowcount
+        if changed:
+            db.execute('INSERT OR REPLACE INTO fact_cursors (partition, domain, item, algorithm) VALUES (?, ?, ?, ?)',
+                       value[:4])
+        else:
+            db.execute('''UPDATE facts SET observed_ms=?
+                WHERE partition=? AND domain=? AND item=? AND algorithm=? AND observed_ms<?''',
+                (value[5], *value[:4], value[5]))
+        return changed
+
+    def _publish_batch(self, partition, domains, *, ready_session=None, committed=None,
+                       settle_account_accrual=False):
         values = [(partition, domain, key, EVIDENCE_ENVELOPE, fact.revision, fact.observed_ms,
                     json.dumps(fact.value, ensure_ascii=True, allow_nan=False, separators=(',', ':')))
                    for domain, facts in domains.items() for key, fact in facts.items()]
@@ -529,22 +592,11 @@ class WebArchive:
                         continue  # Same revision: keep newer detail, don't lose other domains.
                 admitted.append(value)
             for value in admitted:
-                cursor = db.execute('''INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(partition, domain, algorithm, item) DO UPDATE SET
-                        revision=excluded.revision, observed_ms=excluded.observed_ms, value=excluded.value
-                 WHERE facts.revision<>excluded.revision OR facts.value<>excluded.value
-                    ''', value)
-                if cursor.rowcount:
-                    db.execute('INSERT OR REPLACE INTO fact_cursors (partition, domain, item, algorithm) VALUES (?, ?, ?, ?)',
-                               value[:4])
+                if self._save_fact(db, value):
                     changed.add(value[1])
                     if value[1] == prompt_range.DETAIL_DOMAIN:
                         first = prompt_range.first_prompt(domains[value[1]][value[2]].value)
                         prompt_range.save(db, partition, value[2], first)
-                else:
-                    db.execute('''UPDATE facts SET observed_ms=?
-                        WHERE partition=? AND domain=? AND item=? AND algorithm=? AND observed_ms<?''',
-                        (value[5], *value[:4], value[5]))
                 if ready_session is not None and value[1] == session_projection.SESSIONS_DOMAIN:
                     item, keys, last_at, latest_at, run = ready_session
                     if item == value[2]:
@@ -557,7 +609,15 @@ class WebArchive:
                                     (*previous, last_at, latest_at) if at is not None)) if previous else (
                                     *pending, *(at for at in (last_at, latest_at) if at is not None))
                         ready = session_projection.save_ready(db, item, partition, value[3], value[4], value[5],
-                                                              keys, last_at, latest_at)
+                                                               keys, last_at, latest_at)
+                        if ready and settle_account_accrual:
+                            accrual = partition, ACCOUNT_ACCRUAL, item, value[3]
+                            exists = db.execute('''SELECT 1 FROM facts WHERE
+                                partition=? AND domain=? AND item=? AND algorithm=? AND observed_ms<=?''',
+                                (*accrual, value[5])).fetchone()
+                            if exists:
+                                self._delete_fact(db, accrual)
+                                changed.add(ACCOUNT_ACCRUAL)
                         if run is not None and ready:
                             removed = db.execute('DELETE FROM session_pending WHERE run=? AND item=?', (run, item))
                             if removed.rowcount:

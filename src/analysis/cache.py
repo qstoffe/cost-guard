@@ -79,6 +79,7 @@ def encode_trace_entry(entry: TraceEntry) -> dict[str, Any]:
         "root_session_id": entry.root_session_id,
         "invocation_id": entry.invocation_id,
         "parent_session_id": entry.parent_session_id,
+        **({"request_in_progress": True} if entry.request_in_progress else {}),
     }
 
 
@@ -108,6 +109,7 @@ def decode_trace_entry(data: Mapping[str, Any]) -> TraceEntry:
         root_session_id=data.get("root_session_id"),
         invocation_id=data.get("invocation_id"),
         parent_session_id=data.get("parent_session_id"),
+        request_in_progress=data.get("request_in_progress") is True,
     )
 
 

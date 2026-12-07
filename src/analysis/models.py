@@ -51,6 +51,7 @@ class TraceEntry:
     invocation_id: str | None = None  # Canonical physical request, private to analysis/cache.
     parent_session_id: str | None = None  # Proven membership in the acquisition tree.
     reported_cost_currency: str | None = None
+    request_in_progress: bool = False  # The entry uses its observed start clock rather than completion.
 
     @property
     def request_input_approx(self) -> int:

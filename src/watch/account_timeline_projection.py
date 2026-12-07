@@ -7,7 +7,7 @@ from threading import Event
 from time import monotonic, thread_time
 from types import SimpleNamespace
 
-from src.cache.web_archive import WebArchive
+from src.cache.web_archive import ACCOUNT_ACCRUAL, WebArchive
 from src.pricing.catalog import PricingCatalog
 from src.process_ownership import run_owned
 from src.reports.archived_usage import ArchivedUsage
@@ -23,9 +23,10 @@ class _ReadOnlyArchive(WebArchive):
     # The parent supplies its process-local invalidation token, not data or a
     # write capability. SQLite remains the authority for committed facts.
     revision = None
+    accrual_revision = None
 
     def generation(self, domain):
-        return self.revision
+        return self.accrual_revision if domain == ACCOUNT_ACCRUAL else self.revision
 
     def _open(self, *, write, check_same_thread=True, snapshot=True):
         if write:
@@ -49,6 +50,7 @@ def _read(channel, limit):
 class _Request:
     sequence: int
     revision: int
+    accrual_revision: int
     observation: object
     periods: tuple
     roster: tuple
@@ -110,6 +112,7 @@ def _project(channel, directory):
             except (EOFError, OSError):
                 return
             archive.revision = request.revision
+            archive.accrual_revision = request.accrual_revision
             try:
                 started = thread_time()
                 signature, rates = request.pricing
@@ -160,14 +163,14 @@ class ArchivedAccountProjection:
         self.process, self.channel = process, parent
 
     def step(self, scope, observation, periods, roster, zone, catalog, prices, migration_gap, now,
-             *, archive_revision, **progress):
+             *, archive_revision, accrual_revision=0, **progress):
         if self.stopping.is_set() or self.exit_unconfirmed:
             raise RuntimeError('account_projection_stopping')
         if self.process is None:
             self._start()
         self.sequence += 1
         pricing = _pricing_input(prices() or catalog)
-        request = _Request(self.sequence, archive_revision, _observation_input(observation),
+        request = _Request(self.sequence, archive_revision, accrual_revision, _observation_input(observation),
                            tuple(periods), roster, zone, pricing, _migration_gap_input(migration_gap), now,
                             {key: progress[key] for key in ('unavailable_history', 'live_roots', 'pending_history',
                              'source_available', 'progress_roots', 'defer_while_loading') if key in progress})

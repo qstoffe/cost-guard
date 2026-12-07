@@ -17,6 +17,7 @@ from src.analysis.valuation import physical_usage_key
 from src.application.account_timeline import account_roster, seed_today, timeline_view
 from src.application.session_quota import source_scope
 from src.cache.session_scope import snapshot_scope
+from src.cache.web_archive import ACCOUNT_ACCRUAL
 from src.domain.session_tree import root_activity
 from src.pricing.catalog import PricingCatalog
 from src.reports.projection_cadence import cpu_cooldown
@@ -446,6 +447,9 @@ class AccountTimeline:
                 results={**self.results, **self.seeded}, roster=self.public_roster,
                 ready=self.public_ready, active=self.active_periods, active_until=self.active_until)
 
+    def _archive_revision(self):
+        return self.archive.generations(ARCHIVED_USAGE, ACCOUNT_ACCRUAL)
+
     def tick(self, *, source, observation, accounts, periods, zone, catalog, prices, migration_gap,
              now_ms, available=True, terminal=False, card_today=None, shared_roots=None,
              foreground=None, require_background_prices=False, unavailable_history=frozenset(),
@@ -529,7 +533,7 @@ class AccountTimeline:
                         rest = max(BACKGROUND_SLICE_MS, min(15_000, 3 * elapsed))
                         delay = elapsed + (rest if more else BACKGROUND_REFRESH_MS)
                     self.due = self.last_started + delay
-                    if self.archive is not None and job_revision != self.archive.generation(ARCHIVED_USAGE):
+                    if self.archive is not None and job_revision != self._archive_revision():
                         # An earlier coherent snapshot may finish after a later
                         # publication; keep its own coverage and converge normally.
                         refresh = 1000 if foreground else ARCHIVE_BACKGROUND_MS
@@ -558,7 +562,8 @@ class AccountTimeline:
             self.due = max(self.due, self.last_started + BACKGROUND_SLICE_MS)
         self.foreground = foreground
         if self.archive:
-            revision = self.archive.generation(ARCHIVED_USAGE)
+            revision = self._archive_revision()
+            accrued = self.archive_generation is not None and revision[1] != self.archive_generation[1]
             settled = (changed_source or terminal != self.archive_terminal
                        or coverage_confirmed != self.archive_coverage_confirmed
                        or unavailable_history != self.unavailable_history
@@ -575,7 +580,7 @@ class AccountTimeline:
                 self.archive_progress_roots = progress_roots
                 # A warm idle timeline should notice new data without waiting
                 # a minute, but a burst must not cancel the worker's backoff.
-                if self.due >= self.last_started + BACKGROUND_REFRESH_MS:
+                if accrued or self.due >= self.last_started + BACKGROUND_REFRESH_MS:
                     interval = 1000 if foreground else ARCHIVE_BACKGROUND_MS
                     self.due = min(self.due, now_ms + interval)
             self.archive_terminal = terminal
@@ -617,10 +622,11 @@ class AccountTimeline:
         def step():
             started = monotonic()
             cpu = thread_time()
-            job_revision = self.archive.generation(ARCHIVED_USAGE) if self.archive else None
+            job_revision = self._archive_revision() if self.archive else None
             extra = dict(unavailable_history=unavailable_history, live_roots=live_roots, progress_roots=progress_roots,
                           pending_history=pending_history, source_available=coverage_confirmed,
-                          archive_revision=job_revision, defer_while_loading=restored) if self.archive else {}
+                          archive_revision=job_revision[0], accrual_revision=job_revision[1],
+                          defer_while_loading=restored) if self.archive else {}
             values, more, removed = self.history.step(source, observation, sorted(periods), roster,
                 zone, catalog, prices, migration_gap, now_ms, foreground=bool(fast), preferred=foreground,
                  shared_roots=shared_roots, require_prices=require_background_prices and not foreground, **extra)

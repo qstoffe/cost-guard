@@ -1,5 +1,5 @@
 """Conservative reference valuation for the Accounts chart only."""
-from collections import defaultdict
+from collections import ChainMap, defaultdict
 from decimal import Decimal
 from functools import lru_cache
 
@@ -57,19 +57,36 @@ class TimelineValuation:
             by_provider[usage_provider(model.model.provider)].append(model.selected_tier(0))
         self.default_rates = _typical_rates([tier for tiers in by_provider.values() for tier in tiers])
         self.provider_rates = {provider: _typical_rates(tiers) for provider, tiers in by_provider.items()}
+        self.settled_samples = {}
 
     def __call__(self, entries):
+        samples = self._samples(entries)
+        return (self._value(entry, samples) for entry in entries)
+
+    def settled(self, entries):
+        self.settled_samples = self._samples(entries)
+        return (self._value(entry, self.settled_samples) for entry in entries)
+
+    def overlay(self, entries):
+        samples = ChainMap(self._samples(entries, previous=self.settled_samples), self.settled_samples)
+        return (self._value(entry, samples) for entry in entries)
+
+    def _samples(self, entries, *, previous=None):
         samples = {}
         for entry in entries:
+            if entry.request_in_progress:
+                continue
             tokens = entry.tokens
             if tokens.total and all(name in tokens.known_fields for name in MIX_FIELDS):
                 counts = _counts(tokens)
                 for key in _sample_keys(entry):
                     if len(key) == 3 and self.reference(entry.model, tokens) is None:
                         continue  # Only priced requests calibrate another model's missing categories.
-                    previous = samples.get(key)
-                    samples[key] = tuple(map(min, zip(previous, counts))) if previous is not None else counts
-        return (self._value(entry, samples) for entry in entries)
+                    baseline = samples.get(key)
+                    if baseline is None and previous is not None:
+                        baseline = previous.get(key)
+                    samples[key] = tuple(map(min, zip(baseline, counts))) if baseline is not None else counts
+        return samples
 
     def _value(self, entry, samples):
         tokens = entry.tokens
@@ -81,14 +98,17 @@ class TimelineValuation:
             return ComparisonCost(priced_requests=1, observed_requests=1)
         exact = self.reference(entry.model, tokens)
         if exact is not None and complete:
-            return ComparisonCost(exact, 1, 1, source_complete=not self.catalog.reference_stale)
+            return ComparisonCost(exact, 1, 1,
+                                  source_complete=not (entry.request_in_progress or self.catalog.reference_stale))
 
-        typical = next((samples[key] for key in _sample_keys(entry) if key in samples), None)
+        typical = None if entry.request_in_progress else next(
+            (samples[key] for key in _sample_keys(entry) if key in samples), None)
         if typical is None:
             # A completed response with no counters still provides one request
             # of evidence. Don't infer usage from an error or a start alone.
-            if not tokens.known_fields and not tokens.reasoning and not entry.error_name and entry.finish_reason in (
-                    'stop', 'end_turn', 'length', 'tool-calls', 'tool_use'):
+            if (not entry.request_in_progress and not tokens.known_fields and not tokens.reasoning
+                    and not entry.error_name and entry.finish_reason in (
+                    'stop', 'end_turn', 'length', 'tool-calls', 'tool_use')):
                 typical = 250, 0, 0, 1000
             else:
                 typical = 0, 0, 0, 0
