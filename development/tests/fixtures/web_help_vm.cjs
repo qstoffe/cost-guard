@@ -9,7 +9,8 @@ module.exports = function loadHelp(vm, context) {
       const names = new Set((this.className || '').split(' ').filter(Boolean));
       if (enabled) names.add(name); else names.delete(name); this.className = [...names].join(' ');
     };
-    return {toggle, add: (...names) => names.forEach(name => toggle(name, true))};
+    return {toggle, add: (...names) => names.forEach(name => toggle(name, true)),
+      contains: name => (this.className || '').split(/\s+/).includes(name)};
   }});
   proto.getAttribute ||= function(name) { return this.attributes?.[name] ?? this[name] ?? null; };
   proto.removeAttribute ||= function(name) { if (this.attributes) delete this.attributes[name]; delete this[name]; };
