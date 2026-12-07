@@ -17,7 +17,7 @@ module.exports = ({vm, context, Node, input, document}) => {
   const cold = JSON.parse(JSON.stringify(data));
   cold.result.view.prompt_blocks[0].rows[0].token_mix_percent=[2,96,1,1];
   view.update(cold);
-  const mixSlot = () => view.body.children[0].children[8].firstChild;
+  const mixSlot = () => view.body.children[0].querySelector('.session-history-mix').firstChild;
   const indicator = pending(mixSlot(), 'prompt token mix');
   view.update(data);
   assert.equal(pending(mixSlot(), 'prompt token mix'), indicator, 'raw, unqualified percentages do not resolve the slot');
@@ -34,8 +34,8 @@ module.exports = ({vm, context, Node, input, document}) => {
   const cells=[...view.footer.children], targets=cells.map(cell=>cell.children[0]), before=cells.map(cell=>cell.textContent);
   assert.equal(mix(), '2/96/1/1');
   assert.equal(indicator.parentNode, null);
-  assert.deepEqual(before, ['Complete session','','42','9s','—','12','70','30','2/96/1/1']);
-  const [, , calls, duration, , costCell, incomingCost, extraCost] = cells;
+  assert.deepEqual(before, ['Complete session','','42','9s','—','—','12','70','30','2/96/1/1']);
+  const [, , calls, duration, , , costCell, incomingCost, extraCost] = cells;
   const raw=JSON.stringify(data);
   for (let poll=0;poll<5;poll++) view.update(data);
   assert.equal(JSON.stringify(data),raw);
@@ -81,7 +81,7 @@ module.exports = ({vm, context, Node, input, document}) => {
   pending(mixSlot(), 'prompt token mix'); // No cross-prompt reuse.
   data.value_authority.scope='other-source';view.update(data);
   assert.equal(duration.parentNode,null,'incompatible source clears even protected old cells');
-  assert.notEqual(view.footer.children[6].textContent,'70','source switch clears prior component');
+  assert.notEqual(view.footer.querySelector('.session-history-ictx-ccost').textContent,'70','source switch clears prior component');
   view.invalidateValues();
   assert.equal(view.body.children.length,0);assert.equal(view.footer.children.length,0);
   assert.equal(view.values.mixes.size,0);assert.equal(view.values.totals.size,0);
@@ -92,7 +92,7 @@ module.exports = ({vm, context, Node, input, document}) => {
   delete legacy.value_authority;
   const legacyRow = legacy.result.view.prompt_blocks[0].rows[0];
   legacyRow.unresolved_cost = true;
-  const cost = () => view.body.children[0].children[5].textContent;
+  const cost = () => view.body.children[0].querySelector('.session-history-ccost').textContent;
   const publishCost = amount => {
     legacyRow.ccost = amount; legacyRow.display.ccost = amount;
     legacyRow.display_units = {credits:{ccost:amount},usd:{ccost:'$'+(Number(amount)/100).toFixed(2)}};

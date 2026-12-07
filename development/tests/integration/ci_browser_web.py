@@ -211,15 +211,15 @@ def main():
                 expect(page.locator("#result")).to_contain_text("<script>PRIVATE_TEXT</script>")
                 assert page.locator("#result script").count() == 0
                 assert history.locator("th").all_text_contents() == [
-                    "Prompt", "Model", "Calls", "Duration", "Ictx", "CCost", "Ictx CCost", "Extra CCost", "Token Mix %"]
-                assert history.locator("tfoot td").count() == 9
+                    "Prompt", "Model", "Calls", "Duration", "Ictx", "Δ Ctx", "CCost", "Ictx CCost", "Extra CCost", "Token Mix %"]
+                assert history.locator("tfoot td").count() == 10
                 assert page.locator("#result h2").all_text_contents() == ["Session overview", "Prompt history", "Tools", "Skills"]
                 assert page.locator(".sessions-catalog, .session-workspace-panel").count() == 0
                 expect(page.locator(".session-detail-overview").get_by_role("heading", name="Quota Usage")).to_be_visible()
                 check_prompt_model_help(page, history.locator("tbody tr").first)
                 expect(page.locator("#result")).to_contain_text("Session ID: root")
                 assert not page.locator(".toolbar").is_visible()
-                evidence["checks"].append("standalone Detail, ordered sections, quota in overview, nine history columns and footer, Model effort help; hostile title stays literal")
+                evidence["checks"].append("standalone Detail, ordered sections, quota in overview, ten history columns and footer, Model effort help; hostile title stays literal")
                 page.set_viewport_size({"width": 360, "height": 844})
                 page.keyboard.press('Tab')
                 page.locator("#skip").focus()

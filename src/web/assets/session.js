@@ -9,6 +9,7 @@ const SessionDetail = (() => {
     ['calls', 'Calls', ReportView.headerHelp.calls, 'total_calls', 'session total calls'],
     ['duration', 'Duration', ReportView.headerHelp.duration, 'duration_ms', 'session total duration'],
     ['ictx', 'Ictx', 'Context on the first request of this prompt, not the next session context. N/A is unknown.'],
+    ['ctx-delta', 'Δ Ctx', 'Estimated change from this prompt’s Ictx to the next prompt’s Ictx, or to the session’s next-request Context for the final prompt. A negative value means context shrank.'],
     ['ccost', 'CCost', ReportView.headerHelp.promptCost, 'total_ccost', 'session total CCost'],
     ['ictx-ccost', 'Ictx CCost', ReportView.headerHelp.incomingContextCost, 'total_incoming_context_ccost', 'session incoming context CCost'],
     ['extra-ccost', 'Extra CCost', ReportView.headerHelp.extraCost, 'total_extra_ccost', 'session extra CCost'],
@@ -21,6 +22,7 @@ const SessionDetail = (() => {
     model: () => '',
     calls: row => String(row.total_calls ?? 'N/A'),
     ictx: () => '—',
+    'ctx-delta': () => '—',
     mix: row => Array.isArray(row.total_token_mix_percent) ? row.total_token_mix_percent.join('/') :
       row.total_calls > 0 ? '?' : 'N/A'
   };
@@ -99,29 +101,32 @@ const SessionDetail = (() => {
     else if (value.aborted) status = '[ABORTED] ';
     return `${status}#${value.prompt_number ?? '—'}`;
   }
-  function contextChangeHelp(data, index, running) {
+  function contextChange(data, index, running) {
     const block = data?.result.view.prompt_blocks[0];
     const current = block?.rows[index];
-    if (!current) return 'Context change unavailable.';
+    if (!current) return {state: 'unavailable'};
     const next = block.rows[index + 1];
     let nextTokens = next?.incoming_context_tokens;
     if (!next) {
-      if (block.rows.length !== data.total) return 'Context change pending.';
+      if (block.rows.length !== data.total) return {state: 'pending'};
       const context = block.session_context;
-      if (running || current.in_progress || context?.context_state === 'pending') return 'Context change pending.';
+      if (running || current.in_progress || context?.context_state === 'pending') return {state: 'pending'};
       // Older archived detail has the owning prompt but predates the status field.
       if (!context || context.warning?.owner_id !== current.event_id ||
           (context.context_state !== undefined && context.context_state !== 'ready-current'))
-        return 'Context change unavailable.';
+        return {state: 'unavailable'};
       nextTokens = context.watch_next_context_tokens;
     }
     if (!Number.isFinite(current.incoming_context_tokens) || !Number.isFinite(nextTokens))
-      return 'Context change unavailable.';
-    const delta = nextTokens - current.incoming_context_tokens;
-    const sign = delta > 0 ? '+' : delta < 0 ? '−' : '';
-    return `Estimated context change: ${sign}${tokenCount.format(Math.abs(delta))} tokens`;
+      return {state: 'unavailable'};
+    return {state: 'known', tokens: nextTokens - current.incoming_context_tokens};
   }
-  function cells(value, modelValue, mixNode, contextHelp) {
+  function contextChangeHelp({state, tokens}) {
+    if (state !== 'known') return `Context change ${state}.`;
+    const sign = tokens > 0 ? '+' : tokens < 0 ? '−' : '';
+    return `Estimated context change: ${sign}${tokenCount.format(Math.abs(tokens))} tokens`;
+  }
+  function cells(value, modelValue, mixNode, deltaNode) {
     const label = el('span', undefined, 'session-prompt-label');
     const clock = ContextHelp.value(el('span', value.display?.clock || '—'), value.display?.date_time || 'Start time unavailable');
     const preview = el('span', value.preview || value.label || 'Prompt', 'session-preview');
@@ -147,9 +152,9 @@ const SessionDetail = (() => {
     ReportView.valueSlot(mix, value.tokenMixAvailable ? ReportView.display(value, 'token_mix_percent') :
       value.calls > 0 ? '?' : 'N/A', {pending: value.tokenMixPending, field: 'prompt token mix'});
     const duration = el('span', () => ReportView.display(value, 'duration_ms'));
-    const incomingContext = ContextHelp.value(el('span', () =>
-      value.display?.first_incoming_context_tokens ?? ReportView.display(value, 'incoming_context_tokens')), contextHelp);
-    return {prompt: label, model, calls, duration, ictx: incomingContext, ccost: cost,
+    const incomingContext = el('span', () =>
+      value.display?.first_incoming_context_tokens ?? ReportView.display(value, 'incoming_context_tokens'));
+    return {prompt: label, model, calls, duration, ictx: incomingContext, 'ctx-delta': deltaNode || el('span'), ccost: cost,
       'ictx-ccost': ReportView.costValue(value, 'incoming_context_ccost'),
       'extra-ccost': ReportView.costValue(value, 'extra_ccost'), mix};
   }
@@ -855,8 +860,8 @@ const SessionDetail = (() => {
         if (data.value_authority?.rows?.[value.event_id] === 'invalidated') ContextHelp.dismiss(row);
         if (row.signature !== signature && protectedRow) this.pendingRender = true;
         if (row.signature !== signature && !protectedRow) {
-          const content = cells(value, () => row.modelValue, row.children[columnIndex.mix]?.firstChild, () =>
-            contextChangeHelp(this.data, this.rowIndexes.get(row.dataset.id), row.classList.contains('session-running')));
+          const content = cells(value, () => row.modelValue, row.children[columnIndex.mix]?.firstChild,
+            row.children[columnIndex['ctx-delta']]?.firstChild);
           columns.forEach(([key], index) => {
             const td = row.children[index] || el('td', undefined, `session-history-${key}`);
             const item = content[key];
@@ -901,7 +906,22 @@ const SessionDetail = (() => {
       const message = running.size ? 'A prompt is running. Its detail is not available yet.' : '';
       ReportView.text(this.liveActivityStatus, message);
       this.liveActivityStatus.hidden = !message;
+      this.syncContextChanges();
       ContextHelp.refresh(this.body);
+    }
+    syncContextChanges() {
+      // The next prompt or the session Context can change independently of this row.
+      for (const row of this.body.children) {
+        const node = row.children[columnIndex['ctx-delta']]?.firstChild;
+        if (!node) continue;
+        const change = contextChange(this.data, this.rowIndexes.get(row.dataset.id),
+          row.classList.contains('session-running'));
+        if (row.contextChange?.state === change.state && row.contextChange.tokens === change.tokens) continue;
+        row.contextChange = change;
+        ReportView.valueSlot(node, ReportView.contextDelta(change.tokens),
+          {pending: change.state === 'pending', field: 'context change'});
+        ContextHelp.value(node, contextChangeHelp(change));
+      }
     }
     updateFooter(block) {
       this.footerBlock = block;
