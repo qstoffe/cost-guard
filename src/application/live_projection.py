@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from .contracts import ObjectValue, record
-from .projection import account, comparison, fields, prompt, token_mix
+from .projection import account, comparison, fields, identity, prompt, token_mix
 from .display import with_display
 from .watch_accounts import watch_account
 from .prompt_costs import cost_detail, mini_cost_detail, watch_calls
@@ -10,6 +10,7 @@ from .mini_costs import mini_groups
 from .reference_cost import issue_records
 from .model_help import prompt_display_help
 from src.analysis.metric_evidence import EMPTY_HISTORY
+from src.analysis.model_quota_comparison import STALE_MS
 from src.analysis.timezones import local_date_range, resolve_timezone
 
 
@@ -109,12 +110,33 @@ def card(value, now_ms):
             state=value.session_cost_state, cache_available=None if cost is None else cost.cache_available))
 
 
-def watch_accounts(value, now_ms, offers=None):
+def model_quota_comparison(item, comparisons, now_ms):
+    key = identity(item.account.key)
+    comparison = comparisons.get(key)
+    if comparison is None:
+        return None
+    rows = []
+    for row in comparison.get("rows", ()):
+        allowance = row["allowance"]
+        rows.append(record(model=row["model"], label=row["label"],
+            allowance=None if allowance is None else format(allowance, ".2g"),
+            older=allowance is not None and now_ms - row["observed_at_ms"] >= STALE_MS,
+            **{name: row.get(name) for name in
+               ("observed_at_ms", "windows", "episodes", "disagreement", "inferred", "limited", "strength")}))
+    return record(id=key, reference=comparison.get("reference"), rows=tuple(rows))
+
+
+def watch_accounts(value, now_ms, offers=None, comparisons=None):
     if value is None:
         return None
     # Reset display follows the existing Live publication clock, not the last
     # account-history projection. Native observation timestamps remain untouched.
-    return record(now_ms=now_ms, accounts=tuple(watch_account(item, offers) for item in value.accounts))
+    accounts = []
+    for item in value.accounts:
+        projected = watch_account(item, offers)
+        detail = model_quota_comparison(item, comparisons, now_ms) if comparisons else None
+        accounts.append(projected if detail is None else ObjectValue(projected.fields + (("model_quota", detail),)))
+    return record(now_ms=now_ms, accounts=tuple(accounts))
 
 
 def project_live(value, timezone_id="UTC", ccost_display_unit="credits"):
@@ -175,7 +197,8 @@ def project_live(value, timezone_id="UTC", ccost_display_unit="credits"):
             prompt_count=value.daily_usage.prompt_count, prompt_count_complete=value.daily_usage.prompt_count_complete),
         daily_state=value.daily_state,
         today_pending=value.today_pending,
-        accounts=watch_accounts(value.quota, value.now_ms, value.quota_capacity_offers), quota_stale=value.quota_stale,
+        accounts=watch_accounts(value.quota, value.now_ms, value.quota_capacity_offers, value.model_quota_comparisons),
+        quota_stale=value.quota_stale,
         quota_recovering_count=len(value.quota_recovering_accounts),
         recent_model_notice=value.recent_model_notice,
         recent_promotion_notices=value.recent_promotion_notices,

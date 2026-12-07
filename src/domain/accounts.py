@@ -54,6 +54,8 @@ class QuotaComponent:
     # Only explicit source conversion may establish a full-window reference limit.
     # Native money, tokens, requests and similarly named credits do not imply this.
     reference_ccost_capacity: Decimal | None = None
+    # Adapter proof of a shared native percentage meter, not a balance conversion.
+    shared_usage_percent: bool = False
 
     def __post_init__(self) -> None:
         if self.remaining_fraction is not None and not (0 <= self.remaining_fraction <= 1):

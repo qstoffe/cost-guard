@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, replace
+from src.analysis.model_quota_usage import RecentModelUsage
 from typing import Sequence
 
 from src.analysis.models import TraceEntry
@@ -168,6 +169,7 @@ class AccountPeriodHistory:
     catalog: PricingCatalog
     observed_start_ms: int | None
     observed_at_ms: int | None = None
+    model_usage: RecentModelUsage | None = None
 
     def covers(self, start):
         return (self.observed_start_ms is not None and self.observed_start_ms <= start

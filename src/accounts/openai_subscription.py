@@ -327,7 +327,7 @@ def convert_usage_payload(payload: object, *, fetched_at_ms: int) -> QuotaSnapsh
     for name in ("primary_window", "secondary_window", "five_hour", "weekly"):
         item = _convert_window(name, rate_map.get(name), fetched_at_ms)
         if item is not None and not any(existing.name == item.name for existing in windows):
-            windows.append(replace(item, primary=name == "primary_window"))
+            windows.append(replace(item, primary=name == "primary_window", shared_usage_percent=True))
     additional = payload.get("additional_rate_limits")
     if isinstance(additional, list):
         for index, raw in enumerate(additional, start=1):

@@ -243,3 +243,4 @@ class WatchProjection:
     daily_state: str = "loading"
     running: RunningPrompts = field(default_factory=RunningPrompts)
     quota_capacity_offers: Mapping[str, CapacityOffer] = field(default_factory=dict)
+    model_quota_comparisons: Mapping[str, dict] = field(default_factory=dict)

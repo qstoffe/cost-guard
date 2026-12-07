@@ -51,7 +51,7 @@ def _window(label: str, value: Mapping, seconds: int, scope: str) -> QuotaCompon
     return QuotaComponent(label, "rolling", remaining_fraction=1 - used / 100 if used is not None else None,
         duration_seconds=seconds, reset_at_ms=_reset(value.get("resets_at")), scope=scope,
         status=AccountUsageStatus.BLOCKED if used == 100 else AccountUsageStatus.UNKNOWN,
-        window_active=False if idle else None)
+        window_active=False if idle else None, shared_usage_percent=scope == "account")
 
 
 def normalize_claude_usage(account: AccountSnapshot, payload: Mapping[str, object]) -> AccountSnapshot:

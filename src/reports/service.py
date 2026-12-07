@@ -689,6 +689,10 @@ class ReportService:
         """Export indexed evidence, never period costs bound to an old quota snapshot."""
         return self._watch_account_projection.history
 
+    def watch_model_quota_usage(self, now_ms):
+        from src.analysis.model_quota_usage import RecentModelUsage
+        return RecentModelUsage(self._watch_history.retained_entries(), self._load_comparison_catalog(), now_ms)
+
     def _account_history(self, quotas, roots, root_activity):
         from src.analysis.period_ccost import history_start
         if not quotas:

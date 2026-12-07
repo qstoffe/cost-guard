@@ -10,6 +10,8 @@ const ReportRoutes = (() => {
     const params = new URLSearchParams(query);
     const session = /^sessions\/([A-Za-z0-9_-]{1,200})(\/live)?$/.exec(path);
     if (session) return {title: 'Session ' + session[1], section: 'sessions', session, request: null};
+    const account = /^accounts\/([0-9a-f]{64})$/.exec(path);
+    if (account) return {title: 'Account details', section: 'accounts', account: account[1], live: true, request: null};
     const routes = {watch: ['Watch', null], live: ['Watch', null],
       models: ['Models', 'normal'],
       accounts: ['Accounts', null], sessions: ['Sessions', 'sessions'],
