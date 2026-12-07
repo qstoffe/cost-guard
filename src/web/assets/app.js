@@ -438,7 +438,11 @@ function show(state) {
     ReportLoading.show(output, state);
     return;
   }
-  if (state.detail) {
+  if (state.accountDetail) {
+    heading.hidden = refresh.hidden = true;
+    if (toolbar) toolbar.hidden = true;
+    state.accountDetail.attach(output, liveValue?.view);
+  } else if (state.detail) {
     ReportView.syncUnits(state.detail.root);
     showSessionDetail(state.detail);
   } else if (state.catalog) {
@@ -449,7 +453,7 @@ function show(state) {
     state.connection = liveStatus;
     state.connectionKind = hostState.kind;
     if (state.section === 'accounts') {
-      state.accounts ||= new AccountCards.View(true);
+      state.accounts ||= new AccountCards.View(true, true);
       state.accounts.update(liveValue?.view || {});
       state.accounts.attach(output);
       if (accountTimelineAvailable) {
@@ -795,6 +799,7 @@ function navigate() {
     if (csrf && hostState.writable && !document.hidden) models.benchmark?.load(api);
   }
   document.getElementById('search').value = current.search || '';
+  if (route.account) current.accountDetail ||= new AccountCards.Detail(route.account);
   if (match && csrf && !hostState.terminal && sessionDetailAvailable && !current.detail) {
      current.detail = new SessionDetail.View(api, match[1], () => {
        if (hostState.terminal || hostState.sourceBlocked || hostState.sourceOutage) return null;
@@ -811,7 +816,7 @@ function navigate() {
      current.request = null; current.message = '';
    }
    if ((match || route.catalog) && csrf && !sessionDetailAvailable) current.message = 'Live session source unavailable.';
-   document.getElementById('search').disabled = !!current.detail || !!current.catalog?.search;
+   document.getElementById('search').disabled = !!current.accountDetail || !!current.detail || !!current.catalog?.search;
   show(current);
   if (csrf && !hostState.terminal && current.stats && (current !== previous || !current.stats.databaseRefresh))
     current.stats.refreshDatabaseSizes();
@@ -819,6 +824,14 @@ function navigate() {
     if (current.detailFocus?.isConnected) current.detailFocus.focus({preventScroll: true});
     else focusReport({preventScroll: true});
     window.scrollTo(0, current.detailScroll || 0);
+  }
+  if (current !== previous && current.accountDetail) {
+    focusReport({preventScroll: true});
+    window.scrollTo(0, 0);
+  } else if (current.accounts && previous?.accountDetail) {
+    const details = current.accounts.root.querySelector(`a[href="#/accounts/${previous.accountDetail.id}"]`);
+    if (details) details.focus();
+    else focusReport();
   }
   demand?.update();
   if (current !== previous) enterCachedReport(current);

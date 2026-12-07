@@ -14,6 +14,10 @@ class Node {
   querySelectorAll(tag) { return this.children.flatMap(c=>[...(c.tag===tag?[c]:[]),...c.querySelectorAll(tag)]); }
   setAttribute(name,value) { this.attributes[name]=value; }
   addEventListener(kind,handler) { this.events[kind]=handler; }
+  appendTag(tag) { const node=new Node(tag);this.append(node);return node; }
+  createTHead() { return this.appendTag('thead'); }
+  createTBody() { return this.appendTag('tbody'); }
+  insertRow() { return this.appendTag('tr'); }
 }
 let now=1000;
 class Clock extends Date { static now(){return now;} }
@@ -120,6 +124,7 @@ vm.runInContext('ReportView.setQuotaMode("remaining");ReportView.setUnit("usd",a
 assert.match(label.textContent,/remaining.*\$/);
 vm.runInContext('ReportView.setQuotaMode("used");ReportView.setUnit("credits",accountsPage.root)',context);
 require('../fixtures/account_links.cjs')(vm,context,monthly);
+require('../fixtures/account_model_comparison.cjs')(vm,context,monthly,capacitySample,helpText);
 require('../fixtures/account_today.cjs')(vm,context,monthly,helpText);
 require('../fixtures/account_capacity.cjs')(vm,context,capacitySample,helpText);
 require('../fixtures/ccost_refresh.cjs')(vm,context);

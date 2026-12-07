@@ -1,5 +1,5 @@
 """Window-by-window account coverage on Web's existing isolated history reader."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from queue import SimpleQueue
 from threading import Event
 
@@ -55,7 +55,10 @@ def acquire_windows(service, history, sessions, snapshots, now_ms, active_roots,
                 return None
             service.publish_watch_history(covered_since_ms=covered_since)
             service.project_watch_accounts(snapshots, history_through_ms=now_ms)
-            value = DailyAccountHistory(service.watch_account_history(),
+            accounts = service.watch_account_history()
+            if any(quota.shared_usage_percent for account in snapshots for quota in account.quotas):
+                accounts = replace(accounts, model_usage=service.watch_model_quota_usage(now_ms))
+            value = DailyAccountHistory(accounts,
                 service.project_watch_today() if covered_since <= day else None, source, dict(history.chart_roots))
             if next_root is None:
                 return value

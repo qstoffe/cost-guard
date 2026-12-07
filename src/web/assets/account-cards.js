@@ -120,8 +120,9 @@ const AccountCards = (() => {
       'Provider restriction reported' : '', 'warning']].filter(([text]) => text);
   }
   class Subscription {
-    constructor() {
+    constructor(showDetails) {
       this.root = el('section', undefined, 'account-card account-subscription watch-subscription');
+      if (showDetails) this.detailsLink = el('a', 'Details', 'account-details-link');
     }
     align(extras, rows) {
       let row = 3; // Account heading and Today precede the ordered quota slots.
@@ -209,12 +210,20 @@ const AccountCards = (() => {
         this.warningSignature = warningSignature;
       }
       ReportView.syncUnits(this.root);
+      if (this.detailsLink) {
+        if (value.model_quota) {
+          this.detailsLink.href = '#/accounts/' + value.model_quota.id;
+          this.detailsLink.setAttribute('aria-label', `Details for ${obs.label}`);
+          if (this.detailsLink.parentNode !== this.heading) this.heading.append(this.detailsLink);
+        } else this.detailsLink.remove();
+      }
       this.signature = signature;
     }
   }
   class View {
-    constructor(showLoading = false) {
+    constructor(showLoading = false, showDetails = false) {
       this.showLoading = showLoading;
+      this.showDetails = showDetails;
       this.root = el('div', undefined, 'live-account-cards');
       this.cards = new Map();
       this.message = el('p'); this.message.setAttribute('role', 'status');
@@ -263,7 +272,7 @@ const AccountCards = (() => {
             cost: this.costs.select(scope.cost, /^\d{4}-\d{2}-\d{2}$/.test(day) ? [view.source_label, key, scope.name,
               scope.name === 'today' ? day : scope.name === 'this month' ? day.slice(0, 7) :
                 [item.primary, ...item.secondary].map(value => value.quota.reset_at_ms)] : null, 'known_ccost')}))};
-          if (!this.cards.has(key)) this.cards.set(key, new Subscription());
+          if (!this.cards.has(key)) this.cards.set(key, new Subscription(this.showDetails));
           const card = this.cards.get(key); card.update(item, view.quota_stale); wanted.push(card.root);
         }
         for (const key of this.cards.keys()) if (!keep.has(key)) this.cards.delete(key);
@@ -287,6 +296,79 @@ const AccountCards = (() => {
       if (message && this.message.parentNode !== this.root) this.root.append(this.message);
       if (!message) this.message.remove();
       this.align();
+    }
+  }
+  const allowanceFormat = new Intl.NumberFormat(undefined, {maximumSignificantDigits: 2});
+
+  class Detail {
+    constructor(id) {
+      this.id = id;
+      this.root = el('div', undefined, 'session-detail');
+      const back = el('a', '↩ Back to Accounts');
+      const close = el('a', '×', 'session-close');
+      back.href = close.href = '#/accounts';
+      close.setAttribute('aria-label', 'Close account detail and return to Accounts');
+      const nav = el('div', undefined, 'session-detail-navigation');
+      nav.append(back, close);
+      this.title = el('h1', 'Account details', 'session-indicator-heading');
+      this.content = el('section', undefined, 'session-detail-card');
+      this.root.append(nav, this.title, this.content);
+    }
+    attach(parent, view) {
+      const item = view?.accounts?.accounts.find(account => account.model_quota?.id === this.id);
+      const data = item?.model_quota;
+      const signature = JSON.stringify([item?.observation.label, data, !!view?.accounts]);
+      if (this.signature !== signature) {
+        this.signature = signature;
+        ReportView.text(this.title, item?.observation.label || 'Account details');
+        this.content.replaceChildren(el('h2', 'Experimental subscription model comparison'));
+        if (!data) {
+          const message = view?.accounts ? 'This account comparison is unavailable.' : 'Loading account details…';
+          this.content.append(el('p', message));
+        } else this.drawComparison(data, view.timezone_id);
+      }
+      if (this.root.parentNode !== parent) parent.replaceChildren(this.root);
+    }
+    drawComparison(data, zone) {
+      const reference = data.rows.find(row => row.model === data.reference);
+      const basis = 'Same token mix: 3% uncached input, 95% cache read, 1% cache write, and 1% output (including reasoning). ' +
+        'Reference prices help normalize the mix; where unavailable, approximate category weights are used. ' +
+        'The quota rates come from observed shared quota changes. Ratios compare token allowance, not task success.';
+      const intro = el('p', reference ? `Approximate token allowance relative to ${reference.label} (1×).` :
+        'Learning from shared quota observations. There is not enough evidence for a comparison yet.');
+      this.content.append(intro, ContextHelp.value(el('span', 'Comparison basis', 'detail'), basis));
+      if (!data.rows.length) return;
+      const table = el('table');
+      table.setAttribute('aria-label', 'Experimental relative token allowance');
+      const header = table.createTHead().insertRow();
+      for (const label of ['Model', 'Relative Token Allowance', 'Evidence']) {
+        const cell = el('th', label);
+        cell.scope = 'col';
+        header.append(cell);
+      }
+      const body = table.createTBody();
+      for (const row of data.rows) {
+        const line = body.insertRow(), model = el('th', row.label);
+        model.scope = 'row';
+        line.append(model);
+        if (row.allowance == null) {
+          line.append(el('td', '—'), el('td', 'Insufficient evidence'));
+          continue;
+        }
+        const ratio = row.model === data.reference ? '1× (reference)' : `~${allowanceFormat.format(Number(row.allowance))}×`;
+        const age = ReportView.formatDateTime(row.observed_at_ms, ReportView.DateTimeMode.DATE, zone);
+        const evidence = row.older ? 'Older estimate' : 'Approximate';
+        const help = [`Evidence: ${row.strength}.`, `Last observation: ${age}.`, `Shared windows: ${row.windows.join(', ')}.`,
+          row.inferred && 'Some requests were associated by compatible route; billing identity was not verified.',
+          row.limited && 'Token categories, normalization, or request coverage were incomplete or assumed.',
+          row.disagreement && 'Window estimates differ materially.', 'External activity and reporting lag may affect these values.'];
+        const qualification = el('td');
+        qualification.append(ContextHelp.value(el('span', evidence), help.filter(Boolean).join('\n')));
+        line.append(el('td', ratio), qualification);
+      }
+      const scroll = el('div', undefined, 'table-scroll');
+      scroll.append(table);
+      this.content.append(scroll);
     }
   }
   function compactQuotaHelp(primary) {
@@ -418,5 +500,5 @@ const AccountCards = (() => {
       ContextHelp.refresh(this.list);
     }
   }
-  return {View, CompactView, SessionUsage};
+  return {View, Detail, CompactView, SessionUsage};
 })();

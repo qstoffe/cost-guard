@@ -327,6 +327,7 @@ class WatchDailyTests(unittest.TestCase):
                 failure = owner._account_history(source.list_sessions(), (), 80_000_001)
             self.assertEqual('connection_timeout', failure.code.value)
             pending = Future()
+            self.addCleanup(pending.cancel)
             with patch.object(owner.accounts, 'refresh', return_value=False), patch.object(
                     owner.history_pool, 'submit', return_value=pending) as submit:
                 for seconds in (0, 4, 5):
@@ -337,8 +338,9 @@ class WatchDailyTests(unittest.TestCase):
                     frame = owner._build_projection(now_ms=80_000_000 + seconds * 1000)
                     self.assertEqual('retrying' if seconds < 5 else 'unavailable', frame.daily_state)
                     self.assertEqual(observed.usage, frame.daily_usage)
-                submit.assert_called_once()
-                self.assertEqual(80_005_000, submit.call_args.args[3])
+                # This executor is shared with the independent model-quota learner.
+                retries = [call.args[3] for call in submit.call_args_list if call.args[0] == owner._account_history]
+                self.assertEqual([80_005_000], retries)
                 completed = Future(); completed.set_result(observed)
                 owner.history_job = completed
                 owner._refresh_quota(observation, now_ms=80_005_001)

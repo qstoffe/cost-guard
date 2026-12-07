@@ -36,6 +36,7 @@ def normalize_quota(snapshot: QuotaSnapshot, ref: AccountRef, label: str, *, cap
         model_id=window.model_id,
         scope=window.scope,
         primary=window.primary and window.scope == "account" and window.model_id is None,
+        shared_usage_percent=window.shared_usage_percent,
     ) for window in snapshot.windows)
     account_quotas = tuple(item for item in components if item.scope == "account" and item.model_id is None)
     primary = next((item for item in account_quotas if item.primary), next(iter(account_quotas), None))

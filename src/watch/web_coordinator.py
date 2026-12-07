@@ -24,6 +24,7 @@ from .card_workers import CardWorkers
 from .cards import WatchCards
 from .session_costs import SessionCosts, SessionCostState
 from .coordinator import WatchCoordinator, WatchCycle
+from .model_quota_history import ModelQuotaHistory
 from .quota_capacity_history import QuotaCapacityHistory
 from .running import running_prompts
 from .source_status import SourceStatus, SOURCE_CONFIRM_SECONDS
@@ -129,6 +130,7 @@ class WebWatchCoordinator(WatchCoordinator):
         self.history_factory = service_factory
         self.account_readers = account_readers
         self.history_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cost-guard-account-history")
+        self.model_quota = ModelQuotaHistory(self.history_pool)
         self.quota_capacity = None
         self.history_job = None
         self.history_due_ms = 0
@@ -158,6 +160,7 @@ class WebWatchCoordinator(WatchCoordinator):
 
     def bind_quota_capacity_archive(self, archive):
         self.quota_capacity = QuotaCapacityHistory(archive, self.history_pool)
+        self.model_quota = ModelQuotaHistory(self.history_pool, archive)
 
     def tick_account_timeline(self, frame, demand, *, available, terminal):
         service = self.report_service
@@ -465,12 +468,16 @@ class WebWatchCoordinator(WatchCoordinator):
                     day, self.daily_usage.observed_at_ms, today)
         proof = self.cards.history
         capacities = {}
+        histories = (self.history_quota, *self.history_fallbacks) if self.history_quota is not None else ()
         if self.quota_capacity is not None and not self._closed:
             accounts = frame.quota.accounts if frame.quota is not None and not frame.quota_stale else ()
-            histories = (self.history_quota, *self.history_fallbacks) if self.history_quota is not None else ()
             capacities = self.quota_capacity.project(accounts, histories, now_ms)
+        comparisons = {}
+        if not self._closed and frame.quota is not None:
+            comparisons = self.model_quota.project(tuple(item.account for item in frame.quota.accounts),
+                histories, source, now_ms, stale=frame.quota_stale)
         frame = replace(frame, active_cards=active, history_cards=history, cards_state=state,
-            quota_capacity_offers=capacities,
+             quota_capacity_offers=capacities, model_quota_comparisons=comparisons,
             recent_finished_cards=self.cards.recent.project(self.cards, now_ms),
             running=running_prompts(active, state),
             daily_usage=self.daily_usage,
