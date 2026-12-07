@@ -4,11 +4,17 @@ const assert = require('node:assert/strict');
 // The source fixture has first-request counts 20 and 30, both displayed as 1k.
 async function checkIncomingContext({evaluate, until, command}) {
   assert.deepEqual(await evaluate('[...detail.body.rows].map(r=>r.cells[4].textContent)'), ['1k','1k']);
-  const point = await evaluate(`(()=>{const cell=detail.body.rows[0].cells[4].firstChild;
-    cell.scrollIntoView({block:'center'});const r=cell.getBoundingClientRect();
-    return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
-  await command('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
-  await until(`detail.body.rows[0].cells[4].firstChild.getAttribute('aria-describedby')==='context-help'`);
+  assert.equal(await evaluate('detail.body.rows[0].cells[5].textContent'), '0k');
+  const hover = async index => {
+    const point = await evaluate(`(()=>{const cell=detail.body.rows[0].cells[${index}].firstChild;
+      cell.scrollIntoView({block:'center'});const r=cell.getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+    await command('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+  };
+  await hover(4);
+  assert.equal(await evaluate(`!!document.querySelector('[role=tooltip]:not([hidden])')`), false);
+  await hover(5);
+  await until(`detail.body.rows[0].cells[5].firstChild.getAttribute('aria-describedby')==='context-help'`);
   assert.match(await evaluate("document.querySelector('[role=tooltip]:not([hidden])').textContent"), /\+10 tokens/);
   await command('Input.dispatchMouseEvent', {type:'mouseMoved', x:0, y:0});
   await command('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'});
@@ -19,38 +25,42 @@ async function checkIncomingContext({evaluate, until, command}) {
     const original=detail.data, dto=structuredClone(original), block=dto.result.view.prompt_blocks[0];
     const prompt=(n,count,label)=>({...block.rows[0],id:'row-'+n,event_id:'u'+n,prompt_number:n,
       incoming_context_tokens:count,in_progress:false,display:{...block.rows[0].display,first_incoming_context_tokens:label}});
-    const paint=()=>detail.update(structuredClone(dto)), ictx=i=>detail.body.rows[i].cells[4].firstChild;
+    const paint=()=>detail.update(structuredClone(dto)), delta=i=>detail.body.rows[i].cells[5].firstChild;
     const help=()=>document.querySelector('[role=tooltip]:not([hidden])')?.textContent;
+    const reading=i=>[delta(i).querySelector('[role=img]')?.getAttribute('aria-label') ?? delta(i).textContent,help()];
     try {
       block.rows=[prompt(1,10007,'10k'),prompt(2,11508,'12k'),prompt(3,9000,'9k')];
       const context=block.session_context={context_state:'ready-current',watch_next_context_tokens:9800,
         display:{watch_next_context_tokens:'10k'},warning:{owner_id:'u3'}};
       dto.total=3;paint();
-      const labels=[0,1,2].map(i=>ictx(i).textContent), footer=detail.context.contextValue.textContent;
-      ictx(1).focus();const reduction=help();ictx(2).focus();const final=help();
-      block.rows[2].in_progress=true;paint();const running=help();
-      block.rows[2].in_progress=false;context.context_state='pending';paint();const retained=help();
+      const labels=[0,1,2].map(i=>detail.body.rows[i].cells[4].textContent), footer=detail.context.contextValue.textContent;
+      delta(0).focus();const growth=reading(0);delta(1).focus();const reduction=reading(1);
+      delta(2).focus();const final=reading(2);
+      block.rows[2].in_progress=true;paint();const running=reading(2);
+      block.rows[2].in_progress=false;context.context_state='pending';paint();const retained=reading(2);
       context.context_state='ready-current';context.watch_next_context_tokens=9000;
-      context.display.watch_next_context_tokens='9k';paint();const zero=help();
-      delete context.context_state;context.warning.owner_id='u2';paint();const stale=help();
-      context.warning.owner_id='u3';paint();const legacy=help();
-      block.rows.push(prompt(4,null,'N/A'));dto.total=4;paint();const missing=help();
+      context.display.watch_next_context_tokens='9k';paint();const zero=reading(2);
+      delete context.context_state;context.warning.owner_id='u2';paint();const stale=reading(2);
+      context.warning.owner_id='u3';paint();const legacy=reading(2);
+      dto.total=4;paint();const loadingNext=reading(2);
+      block.rows.push(prompt(4,null,'N/A'));paint();const missing=reading(2);
       block.rows[3]=prompt(4,9300,'9k');paint();
-      return {labels,footer,reduction,final,running,retained,zero,stale,legacy,missing,next:help(),
-        stillFocused:document.activeElement===ictx(2)};
+      return {labels,footer,growth,reduction,final,running,retained,zero,stale,legacy,loadingNext,missing,next:reading(2),
+        stillFocused:document.activeElement===delta(2)};
     } finally {document.activeElement.blur();detail.update(original);}
   })()`);
   assert.deepEqual(result.labels, ['10k','12k','9k']);
   assert.equal(result.footer, '10k');
-  assert.match(result.reduction, /[−-]2,508 tokens/);
-  assert.match(result.final, /\+800 tokens/);
-  assert.match(result.running, /pending/i);
-  assert.match(result.retained, /pending/i);
-  assert.match(result.zero, /: 0 tokens/);
-  assert.match(result.stale, /unavailable/i);
-  assert.match(result.legacy, /: 0 tokens/);
-  assert.match(result.missing, /unavailable/i);
-  assert.match(result.next, /\+300 tokens/);
+  for (const [phase, label, explanation] of [
+    ['growth', '+2k', /\+1,501 tokens/], ['reduction', '-3k', /[−-]2,508 tokens/],
+    ['final', '+1k', /\+800 tokens/], ['zero', '0', /: 0 tokens/], ['legacy', '0', /: 0 tokens/],
+    ['running', 'Loading context change', /pending/i], ['retained', 'Loading context change', /pending/i],
+    ['loadingNext', 'Loading context change', /pending/i], ['stale', 'N/A', /unavailable/i],
+    ['missing', 'N/A', /unavailable/i], ['next', '0k', /\+300 tokens/]
+  ]) {
+    assert.equal(result[phase][0], label, phase);
+    assert.match(result[phase][1], explanation, phase);
+  }
   assert.equal(result.stillFocused, true);
 }
 
@@ -60,7 +70,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
   await evaluate("location.hash='#/sessions/root'");
   await until('current?.detail?.data?.value_authority?.rows.u_next === "known"');
   await evaluate(`window.detail=current.detail;window.mix=()=>[...detail.body.rows].find(r=>
-    r.dataset.id===detail.data.result.view.prompt_blocks[0].rows.find(r=>r.event_id==='u_next').id).cells[8];
+    r.dataset.id===detail.data.result.view.prompt_blocks[0].rows.find(r=>r.event_id==='u_next').id).querySelector('.session-history-mix');
     window.originalMix=mix().textContent;window.footerCells=[...detail.footer.cells];
     window.footerTargets=footerCells.map(c=>c.firstChild);window.footerText=footerCells.map(c=>c.textContent);
     window.scope=detail.data.value_authority.scope;window.revision=detail.data.revision;
@@ -78,8 +88,8 @@ module.exports = async ({evaluate, until, fixture, command}) => {
        hidden:detail.status.hidden,loader:detail.loader.root.hidden});};`);
   assert.match(await evaluate('originalMix'),/^\d+\/\d+\/\d+\/\d+$/);
   await checkIncomingContext({evaluate, until, command});
-  checks.push('Ictx labels, signed adjacent differences and final Context; open help follows pending, settled zero, legacy owner and next prompt without substituting missing data');
-  for(const selector of ['detail.body.rows[0].cells[5].firstChild','detail.footer.cells[5].firstChild']) {
+  checks.push('Ictx remains visible without delta help; rounded Δ Ctx and its precise help track adjacent prompts, owned final Context, partial history, pending, zero and withdrawal');
+  for(const selector of ["detail.body.rows[0].querySelector('.session-history-ccost').firstChild","detail.footer.querySelector('.session-history-ccost').firstChild"]) {
     await evaluate(`${selector}.focus()`);
     const costHelp=await evaluate("document.getElementById('context-help').textContent");
     assert.match(costHelp,/Session Models:\n• .+ — .+ — \(.+\)/);
@@ -117,7 +127,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
   // The exhausted source-unavailable attempt owns a 30s automatic cooldown;
   // allow that existing lane plus the ordinary 5s detail poll to recover.
   await until('detail.data.value_authority.scope!==scope', 60000);
-  assert.equal(await evaluate('footerCells[5]!==detail.footer.cells[5]'),true);
+  assert.equal(await evaluate('footerCells.every((cell,i)=>cell!==detail.footer.cells[i])'),true);
   checks.push('real HTTP full→partial→complete corrected withdrawal→recovery→outage→source epoch; qualified mix/footer retention, invalidation and stable footer nodes');
   // Stop only the fixture view timer; the following cases deliberately supply
   // detached DTOs to the shipped renderer, not pretend source measurements.
@@ -132,7 +142,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
       usd:{total_ccost:'$1.20',total_incoming_context_ccost:'$0.70',total_extra_ccost:'$0.30'}};
     block.total_incoming_context_ccost='70';block.total_extra_ccost='30';block.total_token_mix_percent=[2,96,1,1];
     target.token_mix_percent=[2,96,1,1];target.display.token_mix_percent='2/96/1/1';paint();
-    window.cost=detail.footer.cells[5].firstChild;window.duration=detail.footer.cells[3].firstChild;
+    window.cost=detail.footer.querySelector('.session-history-ccost').firstChild;window.duration=detail.footer.cells[3].firstChild;
     window.oldCells=[...detail.footer.cells];window.oldTargets=oldCells.map(c=>c.firstChild);
     cost.focus();window.selectedNode=duration.firstChild;window.range=document.createRange();
     range.selectNodeContents(duration);getSelection().removeAllRanges();getSelection().addRange(range);
@@ -153,7 +163,7 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     getSelection().toString()===selectedText && Math.abs(scrollY-y)<2 &&
     !help.hidden && cost.getAttribute('aria-describedby')===help.id`),true);
   assert.deepEqual(await evaluate('[...detail.footer.cells].slice(2).map(c=>c.textContent)'),
-    ['42','9s','—','12','70','30','2/96/1/1']);
+    ['42','9s','—','—','12','70','30','2/96/1/1']);
   await evaluate(`(async()=>{
     for(let cycle=0;cycle<3;cycle++)for(const pending of [
       {state:'loading',pending:true,result:null},
@@ -170,12 +180,12 @@ module.exports = async ({evaluate, until, fixture, command}) => {
     'pending/retained frames have no banner, loader, reserved space, status announcement or lost interaction');
   await evaluate(`quietObserver.disconnect();ReportView.setUnit('usd',detail.root)`);
   assert.equal(await evaluate('cost.textContent'),'$1.20');
-  assert.deepEqual(await evaluate('[detail.footer.cells[6].textContent,detail.footer.cells[7].textContent]'),['$0.70','$0.30']);
+  assert.deepEqual(await evaluate(`['ictx-ccost','extra-ccost'].map(key=>detail.footer.querySelector('.session-history-'+key).textContent)`),['$0.70','$0.30']);
   await evaluate(`ReportView.setUnit('credits',detail.root);getSelection().removeAllRanges();cost.blur();
     qualified();block.total_calls=0;block.duration_ms=1000;block.display.duration_ms='1s';
     block.total_ccost='0';block.display.total_ccost='0';block.display_units={credits:{total_ccost:'0'},usd:{total_ccost:'$0.00'}};
     target.token_mix_percent=[0,98,1,1];target.display.token_mix_percent='0/98/1/1';dto.value_authority.rows.u_next='known';paint();`);
-  assert.deepEqual(await evaluate('[detail.footer.cells[5].textContent,detail.footer.cells[2].textContent,detail.footer.cells[3].textContent]'),['0','0','1s']);
+  assert.deepEqual(await evaluate('[cost.textContent,detail.footer.cells[2].textContent,duration.textContent]'),['0','0','1s']);
   await evaluate(`detail.sourceStatus({state:'source_unavailable',result:null});
     window.sourceError=detail.status.textContent;
     detail.sourceStatus({state:'observed',pending:true,result:null});`);

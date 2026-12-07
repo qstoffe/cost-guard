@@ -176,6 +176,14 @@ const ReportView = (() => {
     'incoming_context_ccost', 'extra_ccost', 'next_context_cached_ccost', 'next_context_fresh_ccost',
     'total_incoming_context_ccost', 'total_extra_ccost',
     'watch_next_context_cached_ccost', 'watch_next_context_fresh_ccost']);
+  // Match src/display.py's context_delta for estimates calculated in the browser.
+  function contextDelta(tokens) {
+    if (tokens == null) return 'N/A';
+    if (tokens === 0) return '0';
+    const magnitude = Math.abs(tokens);
+    if (magnitude < 500) return '0k';
+    return `${tokens > 0 ? '+' : '-'}${Math.floor((magnitude + 500) / 1000)}k`;
+  }
   const display = (row, key) => {
     // Identity and cost-group help have independent evidence and ownership.
     if (['model_help', 'model_detail_help'].includes(key)) {
@@ -1028,5 +1036,5 @@ const ReportView = (() => {
     return ['Complete session', costValue(block, 'total_ccost'), known(block.total_calls),
       display(block, 'duration_ms'), '—', known(block.total_ictx_cost_text), known(block.total_extra_cost_text), known(block.total_mix_text)];
   }
-  return {render, renderLive, element, modelHeading, latestModels, latestModelsHelp, detailCells, detailTotals, compare, sortedCompare, overviewAccounts, display, metric, metricToken, valueSlot, aiStatsModelHelp, contextSummary, text, setUnit, syncUnits, defaultUnit, mixLegend, hourlySummary, historyWarning, bind, setQuotaMode, quotaView, quotaUsageHelp, quotaCapacityHelp, quotaLabel, capacityKnown, estimateValue, LiveStatus, costHelp, costValue, accountHeading, formatDateTime, DateTimeMode, calendarCaption, timestamp, setTimezone, configuredTimezone, CostDisplay, ccostHelp, headerHelp, activityHelp, costGroups, sessionCostHelp, lifecycle, sessionLifecycle};
+  return {render, renderLive, element, modelHeading, latestModels, latestModelsHelp, detailCells, detailTotals, compare, sortedCompare, overviewAccounts, display, metric, metricToken, valueSlot, aiStatsModelHelp, contextSummary, contextDelta, text, setUnit, syncUnits, defaultUnit, mixLegend, hourlySummary, historyWarning, bind, setQuotaMode, quotaView, quotaUsageHelp, quotaCapacityHelp, quotaLabel, capacityKnown, estimateValue, LiveStatus, costHelp, costValue, accountHeading, formatDateTime, DateTimeMode, calendarCaption, timestamp, setTimezone, configuredTimezone, CostDisplay, ccostHelp, headerHelp, activityHelp, costGroups, sessionCostHelp, lifecycle, sessionLifecycle};
 })();

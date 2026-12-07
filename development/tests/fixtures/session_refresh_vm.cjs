@@ -127,6 +127,6 @@ module.exports = async ({vm, context, Node, input, document, delays}) => {
   assert.equal(recovered.footer.children[2].firstChild, footerNode);
   assert.equal(footerNode.textContent, String(response.result.view.prompt_blocks[0].total_calls));
   assert.equal(spinner.parentNode, null);
-  assert.ok(!recovered.footer.children[8].querySelector('.metric-spinner'));
+  assert.ok(!recovered.footer.querySelector('.session-history-mix').querySelector('.metric-spinner'));
   recovered.detach();
 };

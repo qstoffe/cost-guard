@@ -147,7 +147,7 @@ module.exports = async ({command,evaluate,until,owner,mini,checks,layouts}) => {
       layouts.push({unit,mode,surface:'Sessions/detail/footer',cells});
       if (unit === 'credits' && mode === 'zero') {
         await heading(owner,'.sessions-catalog th:nth-child(4) button','CCost',/entire session.*linked subagent/);
-        for (const [col,label,scope] of [[6,'CCost',/this prompt/],[7,'Ictx CCost',/first request/],[8,'Extra CCost',/output.*later requests/]])
+        for (const [col,label,scope] of [[7,'CCost',/this prompt/],[8,'Ictx CCost',/first request/],[9,'Extra CCost',/output.*later requests/]])
           await heading(owner,`.session-detail th:nth-child(${col}) button`,label,scope);
       }
     }

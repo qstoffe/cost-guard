@@ -82,13 +82,13 @@ async function main() {
   primary.contribution='zero'; await view.load();
   assert.deepEqual(quotaLines.children.map(n=>n.textContent),['Second Plan · Weekly — ?']);
   assert.equal(view.body.children.length, 100);
-  assert.equal(view.body.children[0].children.length, 9);
+  assert.equal(view.body.children[0].children.length, 10);
   assert.equal(view.back.textContent, '↩ Back to Show All Sessions');
   assert.equal(view.back.getAttribute('aria-label'), 'Back to Show All Sessions');
   assert.equal(view.back.href, '#/sessions');
   assert.match(view.root.textContent, /Session ID: root-0000/);
   assert.match(view.footer.textContent, /Complete session/);
-  assert.equal(view.footer.children.length, 9);
+  assert.equal(view.footer.children.length, 10);
   // Metric availability is not Model invalidation: zero-token/scripted rows
   // must not close an actively read Model surface on an ordinary refresh.
   const modelNode = view.body.children[0].children[1].firstChild;

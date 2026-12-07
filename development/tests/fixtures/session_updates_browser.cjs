@@ -63,7 +63,8 @@ module.exports = async ({evaluate,until,fixture,command,targetId}) => {
     detail.body.lastChild===retainedRunning && retainedRunning.classList.contains('session-running') &&
     detail.status.hidden && detail.activityAnnouncement.getAttribute('role')==='status' &&
     /Checking any running prompts/.test(detail.activityAnnouncement.textContent) &&
-    detail.activityFeedback.firstChild.firstChild.colSpan===9 && !detail.activityFeedback.querySelector('button,a,[tabindex]')`),true);
+    detail.activityFeedback.firstChild.firstChild.colSpan===retainedRunning.cells.length &&
+    !detail.activityFeedback.querySelector('button,a,[tabindex]')`),true);
   await fixture('detail-release');
   await until(`detail.data.total===13 && !detail.activityFeedback.firstChild`,10000);
   const caughtUp=await fixture('detail-metrics');
