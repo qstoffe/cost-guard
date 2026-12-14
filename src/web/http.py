@@ -340,6 +340,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
             if handle_dispatch(self, value):
                 return
+            if self.path == '/api/accounts/workdays':
+                self.account_workdays(value)
+                return
             if self.path == '/api/accounts/timeline':
                 period, revision = value.get('period'), value.get('revision')
                 if (set(value) != {'period', 'revision'}
@@ -347,16 +350,19 @@ class RequestHandler(BaseHTTPRequestHandler):
                         or revision is not None and (type(revision) is not int or revision < 0)):
                     self.reply(400, {'error': 'invalid_request'})
                     return
-                live = getattr(self.server.lifecycle, 'live', None)
-                timeline = getattr(self.server.lifecycle, 'history_accounts', None)
+                owner = self.server.lifecycle
+                live = getattr(owner, 'live', None)
+                workdays = getattr(owner, 'account_workdays', None)
+                calendar = {'calendar': workdays.current} if workdays is not None else {}
+                timeline = getattr(owner, 'history_accounts', None)
                 if timeline is not None:
                     terminal = live.source_failure is not None or (live.driver is not None and live.driver.terminal)
-                    self.reply(200, dict(timeline.lookup(period, revision, zone=self.server.lifecycle.history_zone),
-                                         terminal=terminal))
+                    self.reply(200, dict(timeline.lookup(period, revision, zone=owner.history_zone, **calendar),
+                                          terminal=terminal))
                     return
                 if live and live.driver and not live.driver.terminal:
                     timeline = getattr(live.driver.coordinator, 'account_timeline', None)
-                self.reply(200, timeline.lookup(period, revision) if timeline else
+                self.reply(200, timeline.lookup(period, revision, **calendar) if timeline else
                            dict(scope=None, revision=0, view=None, unchanged=False, series=(), ready=False,
                                 acquiring=False))
                 return
@@ -484,6 +490,31 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
         self.reply(404, {"error": "not_found"})
 
+    def settings_write_allowed(self):
+        owner = self.server.lifecycle
+        return (not owner or not owner.stopping.is_set()) and self.server.session.authenticated(
+            self.headers.get("Cookie"))
+
+    def account_workdays(self, value):
+        owner = self.server.lifecycle
+        workdays = getattr(owner, 'account_workdays', None)
+        if workdays is None:
+            self.reply(503, {'error': 'workdays_unavailable'})
+            return
+        try:
+            revision, changed = workdays.write(value, allowed=self.settings_write_allowed)
+        except SettingsError as error:
+            self.settings_error(error)
+            return
+        if changed and owner.report_cache_events is not None:
+            owner.report_cache_events.committed(('accounts',), tuple(period for period in ACCOUNT_PERIODS if period != 'today'))
+        self.reply(200, {'revision': revision})
+
+    def settings_error(self, error):
+        code = str(error)
+        status = 400 if code == "invalid_request" else 409 if code == "settings_conflict" else 503
+        self.reply(status, {"error": code})
+
     def web_settings(self, value=None):
         try:
             if value is None:
@@ -492,16 +523,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                 field = WEB_SETTINGS_PATHS[self.path]
                 if set(value) != {field}:
                     raise SettingsError("invalid_request")
-                def allowed():
-                    owner = self.server.lifecycle
-                    return (not owner or not owner.stopping.is_set()) and self.server.session.authenticated(
-                        self.headers.get("Cookie"))
-                settings = self.server.settings.write(field, value[field], allowed=allowed)
+                settings = self.server.settings.write(field, value[field], allowed=self.settings_write_allowed)
             self.reply(200, settings)
         except SettingsError as error:
-            code = str(error)
-            status = 400 if code == "invalid_request" else 409 if code == "settings_conflict" else 503
-            self.reply(status, {"error": code})
+            self.settings_error(error)
 
     def session_detail(self, value):
         owner = self.server.lifecycle.live.details

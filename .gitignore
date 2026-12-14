@@ -1,5 +1,6 @@
 # Optional user-specific overrides; never shipped in a release ZIP.
 /config/user-config.jsonc
+/config/account-workdays.json
 
 # Disposable runtime state. These directories may be removed while Cost Guard is stopped.
 /cache/

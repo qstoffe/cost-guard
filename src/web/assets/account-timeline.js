@@ -7,6 +7,13 @@ const AccountTimelineView = (() => {
   const top = 27, bottom = 194, inset = 3, paletteSize = 12;
   const labelBaseline = 214, weekdayLineHeight = 14, shadeTop = 4;
   const {DATE, TIME} = ReportView.DateTimeMode;
+  const workdayReason = {
+    non_working: 'Swedish non-working day',
+    excluded: 'Manually excluded workday',
+    included: 'Manually included workday'
+  };
+  const toggledWorkday = {working: 'excluded', excluded: 'working', non_working: 'included', included: 'non_working'};
+  const manualWorkday = status => status === 'excluded' || status === 'included';
   const shown = item => ReportView.display({
     display: {amount: item.display.credits},
     display_units: {usd: {amount: item.display.usd}}
@@ -111,7 +118,7 @@ const AccountTimelineView = (() => {
     }
     return `${start} – ${end}`;
   }
-  function axisLabels(layout, future, nonWorking) {
+  function axisLabels(layout, future, workdays) {
     const {slots, hourly, shortDates, months, group, crossYear, axis} = layout;
     const labels = [];
     for (const slot of slots) {
@@ -121,9 +128,12 @@ const AccountTimelineView = (() => {
       const node = svg('text', {...attrs, y: labelBaseline, class: 'account-timeline-slot-label'},
         slot.day === 'N/A' ? '—' : undefined);
       if (slot.day !== 'N/A') {
-        if (nonWorking.has(slot.index)) node.append(svg('tspan', {class: 'account-timeline-non-working'}, tick));
+        const status = workdays[slot.index];
+        if (status === 'non_working' || status === 'excluded')
+          node.append(svg('tspan', {class: 'account-timeline-non-working'}, tick));
         else node.textContent = tick;
         if (shortDates) node.append(`/${Number(slot.day.slice(5, 7))}`);
+        if (manualWorkday(status)) node.append(svg('tspan', {class: 'account-timeline-manual'}, '•'));
       }
       if (slot.occurrence) node.append(svg('tspan', {class: 'account-timeline-fold'}, slot.occurrence === 1 ? '¹' : '²'));
       labels.push(node);
@@ -164,6 +174,9 @@ const AccountTimelineView = (() => {
       this.selected = new Map();
       this.colors = new Map();
       this.generation = 0;
+      this.workdayUpdates = new Map();
+      this.workdayWrites = Promise.resolve();
+      this.editingWorkdays = false;
       this.readFailed = false;
       this.selectionRead = null;
       this.width = 0;
@@ -246,7 +259,19 @@ const AccountTimelineView = (() => {
       this.legendRows = e('div');
       this.legend.append(this.legendRows);
       this.panel.append(this.legend);
-      header.append(title, this.chooser, filters, this.panel);
+      this.workdayTools = e('div', undefined, 'account-timeline-workdays');
+      this.editWorkdays = e('button', 'Edit workdays');
+      this.editWorkdays.type = 'button';
+      this.editWorkdays.addEventListener('click', () => this.setWorkdayEdit(!this.editingWorkdays));
+      this.resetWorkdays = e('button', 'Reset shown days');
+      this.resetWorkdays.type = 'button';
+      this.resetWorkdays.addEventListener('click', () => this.resetWorkdayRange());
+      this.workdayCount = e('span');
+      this.workdayCount.setAttribute('aria-live', 'polite');
+      this.workdayError = e('span', undefined, 'account-timeline-workday-error');
+      this.workdayError.setAttribute('role', 'alert');
+      this.workdayTools.append(this.editWorkdays, this.workdayCount, this.resetWorkdays, this.workdayError);
+      header.append(title, this.chooser, filters, this.panel, this.workdayTools);
       this.root.append(header, graph);
       this.panel.addEventListener('toggle', () => this.positionOverlays());
       this.plot.addEventListener('keydown', event => this.key(event));
@@ -263,6 +288,10 @@ const AccountTimelineView = (() => {
       this.plot.addEventListener('pointermove', event => this.pointer(event));
       this.plot.addEventListener('pointerdown', event => this.pointer(event));
       this.plot.addEventListener('pointerup', event => this.pointer(event));
+      this.plot.addEventListener('click', event => {
+        const target = event.target.getAttribute('data-slot');
+        if (this.editingWorkdays && target !== null) this.toggleWorkday(Number(target));
+      });
       this.plot.addEventListener('pointerleave', event => {
         if (event.pointerType === 'touch' || this.tooltip.contains(event.relatedTarget)) return;
         this.inspect(document.activeElement === this.plot ? this.indexOf(this.focusKey) : null,
@@ -287,6 +316,7 @@ const AccountTimelineView = (() => {
     setScope(scope) {
       if (this.scope === scope) return;
       this.scope = scope;
+      this.editingWorkdays = false;
       this.generation++;
       this.working = false;
       this.readFailed = false;
@@ -318,6 +348,7 @@ const AccountTimelineView = (() => {
       ReportLoading.beginHistorySelection(this, this.buttons.find(([id]) => id === period)?.[1]);
       this.retireRead();
       this.period = period;
+      this.editingWorkdays = false;
       this.generation++;
       this.working = false;
       this.readFailed = false;
@@ -344,6 +375,7 @@ const AccountTimelineView = (() => {
         this.initial = !view || !!view.initial_pending_buckets?.length;
         this.draw();
       } else {
+        this.editingWorkdays = false;
         ReportLoading.endHistorySelection(this);
         this.retireRead();
         this.panel.hidePopover();
@@ -427,6 +459,10 @@ const AccountTimelineView = (() => {
         this.selectionRead = null;
         const activityChanged = this.working !== (value.acquiring === true);
         this.working = value.acquiring === true;
+        const workdays = value.workdays;
+        for (const [day] of workdays?.days ?? []) {
+          if (this.workdayUpdates.get(day)?.revision <= workdays.revision) this.workdayUpdates.delete(day);
+        }
         if (value.view) {
           this.initial = !!value.view.initial_pending_buckets?.length;
           if (value.view.price_revision !== this.priceRevision) {
@@ -438,7 +474,7 @@ const AccountTimelineView = (() => {
           view.buckets.forEach(([start], index) => {
             if (previous?.has(start) || view.series.some(series => series.points[index] != null)) shown.add(start);
           });
-          this.cache.set(period, {revision: value.revision, view, shown, restored: value.restored === true});
+          this.cache.set(period, {revision: value.revision, view, shown, workdays, restored: value.restored === true});
           this.roster = value.view.series;
           this.draw();
         } else if (!value.unchanged) {
@@ -450,7 +486,12 @@ const AccountTimelineView = (() => {
             this.roster = value.series;
             this.draw();
           }
-        } else if (activityChanged || terminalChanged || recovered) this.draw();
+        } else {
+          const cached = this.cache.get(period);
+          const calendarChanged = cached && cached.workdays?.revision !== workdays?.revision;
+          if (calendarChanged) cached.workdays = workdays;
+          if (calendarChanged || activityChanged || terminalChanged || recovered) this.draw();
+        }
       } finally {
         if (this.pending === request) {
           this.pending = null;
@@ -461,6 +502,52 @@ const AccountTimelineView = (() => {
           this.cachePending = false;
         }
       }
+    }
+
+    setWorkdayEdit(editing) {
+      this.editingWorkdays = editing;
+      this.inspect(null);
+      ReportView.text(this.workdayError, '');
+      this.draw();
+    }
+
+    toggleWorkday(index) {
+      const day = this.workdayDates[index];
+      if (!day) return;
+      const status = toggledWorkday[this.workdayStates[index]];
+      this.writeWorkdays({date: day, working: status === 'working' || status === 'included'}, [[day, status]]);
+      this.choose(index, false, false);
+    }
+
+    resetWorkdayRange() {
+      if (!this.workdayDates.length) return;
+      const defaults = [];
+      this.workdayStates.forEach((status, index) => {
+        if (manualWorkday(status)) defaults.push([this.workdayDates[index], toggledWorkday[status]]);
+      });
+      this.writeWorkdays({from: this.workdayDates[0], through: this.workdayDates.at(-1)}, defaults);
+    }
+
+    writeWorkdays(payload, changes) {
+      const updates = changes.map(([day, status]) => [day, {status}]);
+      updates.forEach(([day, entry]) => this.workdayUpdates.set(day, entry));
+      ReportView.text(this.workdayError, '');
+      this.draw();
+      this.workdayWrites = this.workdayWrites.then(async () => {
+        try {
+          const {revision} = await this.api('/api/accounts/workdays', payload);
+          updates.forEach(([, entry]) => { entry.revision = revision; });
+        } catch {
+          for (const [day, entry] of updates) {
+            if (this.workdayUpdates.get(day) === entry) this.workdayUpdates.delete(day);
+          }
+          ReportView.text(this.workdayError, 'Could not confirm the workday change.');
+          this.draw();
+        } finally {
+          if (this.pending) this.cachePending = true;
+          else this.schedule(0);
+        }
+      });
     }
 
     legendFor(series) {
@@ -562,7 +649,18 @@ const AccountTimelineView = (() => {
       this.shown = cached?.shown;
       this.partial = new Set(view?.partial_buckets);
       this.future = new Set(view?.future_buckets);
-      this.nonWorking = new Set(view?.non_working_buckets);
+      const workdays = cached?.workdays?.days ?? [];
+      const nonWorking = new Set(view?.non_working_buckets);
+      this.workdayDates = workdays.map(([day]) => day);
+      this.workdayStates = workdays.length
+        ? workdays.map(([day, status]) => this.workdayUpdates.get(day)?.status ?? status)
+        : view?.buckets.map((_, index) => nonWorking.has(index) ? 'non_working' : 'working') ?? [];
+      const excluded = this.workdayStates.filter(status => status === 'excluded').length;
+      this.workdayTools.hidden = !workdays.length;
+      this.resetWorkdays.hidden = !this.editingWorkdays || !this.workdayStates.some(manualWorkday);
+      ReportView.text(this.editWorkdays, this.editingWorkdays ? 'Done' : 'Edit workdays');
+      ReportView.text(this.workdayCount, excluded ? `${excluded} manually excluded workday${excluded === 1 ? '' : 's'}` : '');
+      this.plot.classList.toggle('editing-workdays', this.editingWorkdays);
       const scale = visibleScale(this.series.filter(item => item.points.some(point => point !== null)));
       const unselected = roster.length && !selectedSeries.length;
       const loading = !view && !unselected && this.initial && this.visible;
@@ -576,7 +674,8 @@ const AccountTimelineView = (() => {
       this.plot.setAttribute('tabindex', this.frame.hidden ? '-1' : '0');
       const nativeMonth = this.series.some(item => item.provider_monthly_total);
       this.plot.setAttribute('aria-label', (nativeMonth ? 'Observed OpenCode daily CCost.' : 'Usage by time.') +
-        ' Use Left and Right arrows for bucket values.');
+         (this.editingWorkdays ? ' Use Left and Right arrows to select a date and Enter or Space to toggle it.' :
+           ' Use Left and Right arrows for bucket values.'));
       if (this.frame.hidden) return this.inspect(null);
 
       const axis = [];
@@ -613,8 +712,10 @@ const AccountTimelineView = (() => {
         this.highlight.setAttribute('width', group - 2);
         this.highlight.setAttribute('height', highlightHeight);
       }
-      if (!sameGeometry || previous.future_buckets?.length !== view.future_buckets?.length)
-        this.labels.replaceChildren(...axisLabels(layout, this.future, this.nonWorking));
+      const labelState = `${Array.from(this.future)}:${this.workdayStates}`;
+      if (!sameGeometry || this.labelState !== labelState)
+        this.labels.replaceChildren(...axisLabels(layout, this.future, this.workdayStates));
+      this.labelState = labelState;
 
       const shades = [], nodes = [];
       let cue = false;
@@ -657,7 +758,15 @@ const AccountTimelineView = (() => {
       return this.layout?.slots.find(slot => slot.key === key)?.index;
     }
     key(event) {
-      if (event.key === 'Escape') return this.inspect(null);
+      if (event.key === 'Escape') {
+        if (this.editingWorkdays) return this.setWorkdayEdit(false);
+        return this.inspect(null);
+      }
+      if (this.editingWorkdays && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        if (!event.repeat) this.toggleWorkday(this.indexOf(this.focusKey) ?? 0);
+        return;
+      }
       const steps = {ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity};
       if (this.frame.hidden || !Object.hasOwn(steps, event.key)) return;
       event.preventDefault();
@@ -670,7 +779,7 @@ const AccountTimelineView = (() => {
       const target = event.target.getAttribute('data-slot');
       const index = target === null ? null : Number(target);
       if (index !== null && (event.pointerType === 'touch' || event.type === 'pointerdown'))
-        return this.choose(index, false, event.pointerType === 'touch');
+        return this.choose(index, false, !this.editingWorkdays && event.pointerType === 'touch');
       if (index !== this.indexOf(this.shownKey) || this.tooltip.hidden) this.inspect(index);
     }
     choose(index, scroll = false, pinned = false) {
@@ -710,7 +819,7 @@ const AccountTimelineView = (() => {
       } else if (!this.layout.hourly && slot.day !== 'N/A') {
         heading += ` ${ReportView.calendarCaption(slot.day, 'weekday')}`;
       }
-      const state = [future && 'Upcoming', this.nonWorking.has(index) && 'Swedish non-working day'].filter(Boolean).join(' · ');
+      const state = [future && 'Upcoming', workdayReason[this.workdayStates[index]]].filter(Boolean).join(' · ');
       const values = [], rows = [];
       for (const item of this.series) {
         const point = item.points[index];

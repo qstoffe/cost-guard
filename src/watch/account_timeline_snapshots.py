@@ -3,7 +3,7 @@ import sqlite3
 from time import monotonic
 
 from src.analysis.account_timeline import period_start
-from src.application.account_timeline import restore_range_totals
+from src.application.account_timeline import restore_range_totals, workday_overlay
 from src.cache.web_archive import ArchiveFact
 
 
@@ -54,18 +54,18 @@ class AccountTimelineSnapshots:
         except (OSError, sqlite3.Error, ValueError):
             pass  # Keep serving the last committed frame and retry on the next turn.
 
-    def lookup(self, period, revision, *, zone, now):
+    def lookup(self, period, revision, *, zone, now, calendar=None):
         empty = dict(scope=None, revision=0, unchanged=False, view=None,
                      series=(), ready=False, acquiring=False)
         day = period_start('today', now, zone)
         frame = self._committed.get(period)
         if frame is not None and frame.value['zone'] == zone and frame.value['day'] == day:
-            return self._reply(frame, revision, now)
+            return self._reply(frame, revision, now, calendar=calendar)
         try:
             frame = self._read(period, zone, day)
         except (OSError, sqlite3.Error):
             return empty
-        return self._reply(frame, revision, now, restored=True) if frame is not None else empty
+        return self._reply(frame, revision, now, restored=True, calendar=calendar) if frame is not None else empty
 
     def _read(self, period, zone, day):
         _, candidates = self.archive.history_item(DOMAIN, period, 0)
@@ -97,7 +97,7 @@ class AccountTimelineSnapshots:
         return frozenset(period for period in periods if self._restored.get(period, True))
 
     @staticmethod
-    def _reply(fact, revision, now, *, restored=False):
+    def _reply(fact, revision, now, *, restored=False, calendar=None):
         value, current = fact.value, fact.observed_ms
         view = value.get('view')
         unchanged = view is not None and revision == current
@@ -109,6 +109,8 @@ class AccountTimelineSnapshots:
                          and 0 <= now - current < 5_000 and monotonic() < value['active_until']))
         if restored and value.get('view') is not None:
             reply['restored'] = True
+        if calendar is not None:
+            reply['workdays'] = workday_overlay(view, calendar)
         return reply
 
     def close(self):

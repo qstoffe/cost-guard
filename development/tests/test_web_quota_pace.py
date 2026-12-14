@@ -2,19 +2,59 @@
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal as D
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from development.tests.fixtures.account_views import account_report, NOW
 from src.analysis.quota_pace import QuotaPace, quota_pace
 from src.analysis.valuation import ComparisonCost
 from src.application.display import with_display
+from src.application.live_projection import watch_accounts
 from src.application.projection import account
 from src.application.watch_accounts import watch_account, watch_quota
 from src.domain import QuotaComponent
 from src.reports.models import QuotaPeriodProjection
+from src.web.account_workdays import AccountWorkdays
 
 
 class WebQuotaPaceTests(unittest.TestCase):
+    def test_persisted_edits_respect_each_monthly_reset_and_local_today(self):
+        # Already Friday in Stockholm. One quota expires before the edited weekend.
+        now = int(datetime.fromisoformat('2026-10-29T23:15:00+00:00').timestamp() * 1000)
+        report = account_report().accounts_quotas
+        base = report.accounts[0]
+        accounts = []
+        for reset in ('2026-10-31', '2026-11-02'):
+            deadline = int(datetime.fromisoformat(reset + 'T00:00:00+00:00').timestamp() * 1000)
+            quota = QuotaComponent('Monthly', 'fixed', used=D(30), remaining=D(90), limit=D(120),
+                                   unit='AI credits', reset_at_ms=deadline)
+            pace = quota_pace(quota, now_ms=now, timezone_id='Europe/Stockholm', workday_calendar='SE')
+            native = replace(base.account, ref=replace(base.account.ref, account_id=reset), quotas=(quota,))
+            accounts.append(replace(base, account=native, quota_periods=(QuotaPeriodProjection(quota, None, pace),)))
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'config').mkdir()
+            preferences = AccountWorkdays(root)
+            for day, working in [('2026-10-29', False), ('2026-10-30', False),
+                                 ('2026-10-31', True), ('2026-11-01', True)]:
+                preferences.write(dict(date=day, working=working), allowed=lambda: True)
+            fresh = AccountWorkdays(root)
+            wire = with_display(watch_accounts(replace(report, accounts=tuple(accounts)), now,
+                calendar_name='SE', overrides=fresh.current[1]), now_ms=now).to_json()
+            fresh.write({'from': '2026-10-01', 'through': '2026-10-31'}, allowed=lambda: True)
+            self.assertEqual({'2026-11-01': True}, {d.isoformat(): v for d, v in AccountWorkdays(root).current[1].items()})
+
+        for account, days, workdays, daily, working in zip(
+                wire['accounts'], (1, 3), (0, 2), ('90', '30'), (None, '45'), strict=True):
+            slot = account['primary']
+            native, ccost = slot['pace'], slot['quota']['ccost_pace']
+            self.assertEqual((days, workdays, daily, working), tuple(native[k] for k in
+                             ('days', 'workdays', 'per_day', 'per_workday')))
+            self.assertEqual(('90', daily, working), tuple(ccost[k] for k in
+                             ('ccost_remaining', 'ccost_per_day', 'ccost_per_workday')))
+
     def test_ratio_pace_rounds_each_unrounded_rate_not_the_display_balance(self):
         quota = QuotaComponent('Monthly', 'fixed', used=D(10), remaining=D(90), limit=D(100),
             unit='messages', reset_at_ms=NOW + 9 * 86400000)

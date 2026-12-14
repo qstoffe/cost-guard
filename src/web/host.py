@@ -31,6 +31,7 @@ from .history_process import ArchivedHistoryProcess
 from .report_cache_events import ReportCacheEvents
 from .session_cache_events import SessionCacheEvents
 from .watch_history import WatchHistory
+from .account_workdays import AccountWorkdays
 
 
 class WebHost:
@@ -56,6 +57,7 @@ class WebHost:
             from .composition import dispatch_dependencies
             self.dependencies = dispatch_dependencies(root)
         self.events = EventHub(self.nonce)
+        self.account_workdays = AccountWorkdays(root)
         self.observations = WebObservations()
         self.source_startup = None
         archive = None
@@ -98,7 +100,7 @@ class WebHost:
         self.live = LiveRuntime(live_factory, self.events.publish, self.runtime_failed,
               timeline_demand=self.dispatcher.account_timeline_foreground if self.dispatcher and archive is None else None,
                archive=archive,
-             timezone_id=self.history_zone) if live_factory else None
+              timezone_id=self.history_zone, workday_overrides=lambda: self.account_workdays.current[1]) if live_factory else None
         if archive is not None and previous is not None:
             archive.bind_exclusive_runtime(sessions=self.live.catalog.archive.run,
                                            details=self.live.details.snapshots.run)

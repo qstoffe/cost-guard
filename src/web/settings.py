@@ -97,11 +97,11 @@ def signature(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-class WebSettings:
-    def __init__(self, root):
+class UserSettingsFile:
+    def __init__(self, root, filename):
         self.root = Path(root).absolute()
         self.directory = self.root / "config"
-        self.path = self.directory / "user-config.jsonc"
+        self.path = self.directory / filename
         self.lock = Lock()
 
     def _paths(self):
@@ -109,10 +109,6 @@ class WebSettings:
             info = safe_info(path, owned=path in (self.directory, self.root))
             if not stat.S_ISDIR(info.st_mode):
                 raise SettingsError("settings_unsafe_path")
-        default = self.directory / "default-config.jsonc"
-        info = safe_info(default)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_CONFIG_BYTES:
-            raise SettingsError("settings_unsafe_path")
 
     def _snapshot(self):
         self._paths()
@@ -131,6 +127,37 @@ class WebSettings:
         if len(raw) > MAX_CONFIG_BYTES:
             raise SettingsError("settings_config_too_large")
         return raw, signature(info)
+
+    def _commit(self, raw, identity, updated, allowed):
+        if raw is not None and not safe_info(self.path).st_mode & stat.S_IWUSR:
+            raise SettingsError("settings_not_writable")
+        descriptor, name = tempfile.mkstemp(prefix=".web-settings-", suffix=".tmp", dir=self.directory)
+        temporary = Path(name)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                _private(temporary)
+                stream.write(updated)
+                stream.flush()
+                os.fsync(stream.fileno())
+            current, current_identity = self._snapshot()
+            if current_identity != identity or current != raw:
+                raise SettingsError("settings_conflict")
+            if not allowed():
+                raise SettingsError("instance_stopping")
+            os.replace(temporary, self.path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+class WebSettings(UserSettingsFile):
+    def __init__(self, root):
+        super().__init__(root, "user-config.jsonc")
+
+    def _paths(self):
+        super()._paths()
+        info = safe_info(self.directory / "default-config.jsonc")
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_CONFIG_BYTES:
+            raise SettingsError("settings_unsafe_path")
 
     def _values(self, raw):
         defaults = read_jsonc(self.directory / "default-config.jsonc")
@@ -170,23 +197,3 @@ class WebSettings:
             raise SettingsError("settings_invalid_config") from None
         except (OSError, InstanceConflict):
             raise SettingsError("settings_not_writable" if field is not None else "settings_unavailable") from None
-
-    def _commit(self, raw, identity, updated, allowed):
-        if raw is not None and not safe_info(self.path).st_mode & stat.S_IWUSR:
-            raise SettingsError("settings_not_writable")
-        descriptor, name = tempfile.mkstemp(prefix=".web-settings-", suffix=".tmp", dir=self.directory)
-        temporary = Path(name)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                _private(temporary)
-                stream.write(updated)
-                stream.flush()
-                os.fsync(stream.fileno())
-            current, current_identity = self._snapshot()
-            if current_identity != identity or current != raw:
-                raise SettingsError("settings_conflict")
-            if not allowed():
-                raise SettingsError("instance_stopping")
-            os.replace(temporary, self.path)
-        finally:
-            temporary.unlink(missing_ok=True)

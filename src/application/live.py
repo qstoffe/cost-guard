@@ -14,11 +14,13 @@ from .session_quota import source_scope
 
 
 class LiveRuntime:
-    def __init__(self, factory, publish, on_failure=None, *, timeline_demand=None, archive=None, timezone_id='UTC'):
+    def __init__(self, factory, publish, on_failure=None, *, timeline_demand=None, archive=None, timezone_id='UTC',
+                 workday_overrides=None):
         self.factory = factory
         self.publish = publish
         self.on_failure = on_failure
         self.timeline_demand = timeline_demand
+        self.workday_overrides = workday_overrides
         self.stopping = Event()
         self.thread = None
         self.failure = None
@@ -169,6 +171,7 @@ class LiveRuntime:
                 observation = getattr(driver.coordinator, 'catalog_observation', None)
                 accounts = frame.quota.accounts if frame.quota and not frame.quota_stale else ()
                 self.account_observation = accounts, scope, observation, driver.observed_at_ms
+        service = driver.coordinator.report_service
         self.publish("live", record(state=driver.source_state,
              account_timeline_scope=timeline_scope,
              catalog_hint=self.catalog.live_hint(),
@@ -177,8 +180,10 @@ class LiveRuntime:
             source_observed_at_ms=driver.observed_at_ms,
             error_code=driver.error.code.value if driver.error else None,
             source_health=record(**health.reachability()) if isinstance(health, SourceStatus) else None,
-            view=project_live(frame, driver.coordinator.report_service.timezone_id,
-                 driver.coordinator.report_service.config.get("ccostDisplayUnit", "credits")) if frame is not None else None))
+             view=project_live(frame, service.timezone_id, service.config.get("ccostDisplayUnit", "credits"),
+                  calendar_name=service.config.get("workdayCalendar", ""),
+                  workday_overrides=self.workday_overrides() if self.workday_overrides else None)
+                  if frame is not None else None))
         if frame is not None and driver.error is None and driver.observed_at_ms is not None:
             self.observed.set()
 

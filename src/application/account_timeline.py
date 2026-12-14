@@ -127,6 +127,25 @@ def _calendar_details(period, window, end_ms, zone):
     return tuple(i for i, day in enumerate(days) if not is_workday(day, 'SE')), None
 
 
+def workday_overlay(view, calendar):
+    if view is None or view['period'] == 'today' or calendar is None:
+        return None
+    revision, overrides = calendar
+    zone = resolve_timezone(view['timezone_id'])
+    dates = view.get('slot_dates') or (
+        datetime.fromtimestamp(start // 1000, zone).date().isoformat() for start, _ in view['buckets'])
+    non_working = set(view['non_working_buckets'])
+    days = []
+    for index, key in enumerate(dates):
+        day = date.fromisoformat(key)
+        if day in overrides:
+            status = 'included' if overrides[day] else 'excluded'
+        else:
+            status = 'non_working' if index in non_working else 'working'
+        days.append((key, status))
+    return dict(revision=revision, days=days)
+
+
 def _ticks(peak):
     step = _nice_scale(peak)
     return tuple(_point(step * i) for i in range(5))
