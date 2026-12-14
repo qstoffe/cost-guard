@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from development.tests.fixtures.model_views import model_report
+from development.tests.fixtures.opencode_v2_service import source_with_service
 from development.tests.fixtures.report_runtime import FakeSource
 from src.application.projection import project
 from src.cache import CacheDatabase, CacheRepository
@@ -20,6 +21,8 @@ from src.pricing.github_copilot import (CACHE_KEY, CACHE_NAMESPACE, DOCS_API_BOD
 from src.reports import ReportRequest, ReportService
 from src.reports.model_comparison import web_model_catalog
 from src.sources.selection import SourceSelection
+from src.sources.model_availability import OpenCodeModelAvailabilitySource, settled_v2_model_ids
+from src.sources.opencode_v2 import ServiceRegistrationCandidate
 from src.web.composition import application
 from src.web.jobs import ModelsPriceRefresh, ReportJobs
 
@@ -191,7 +194,70 @@ class PriceRefreshTests(unittest.TestCase):
         self.assertEqual(Decimal(1), pinned_watch.resolve('gpt-test').per_million_input)
         self.assertEqual(pinned_watch.retrieved_at_ms, self.provider.get_catalog().retrieved_at_ms)
 
-    def test_concurrent_tabs_coalesce_one_refresh_but_not_an_ordinary_cached_report(self):
+    def test_each_explicit_refresh_resamples_registered_models_even_when_prices_are_unchanged(self):
+        old = dict(providerID='github-copilot', id='claude-opus-4.8', enabled=True)
+        new = dict(old, id='claude-opus-5.5')
+        # A concrete upstream request name on a generic alias is not selectable release evidence.
+        alias = dict(old, providerID='claude-agent', id='opus', modelID=new['id'])
+        self.fetch.return_value = pricing_document() + (
+            '\n## Anthropic\nModel | Input | Cached input | Output\n--- | --- | --- | ---\n'
+            'Claude Opus 4.8 | $1 | $0.1 | $4\nClaude Opus 5.5 | $2 | $0.2 | $8')
+
+        def prices(**kwargs):
+            return GitHubCopilotPricingProvider(**kwargs, fetch_text=self.fetch,
+                now_ms=lambda: self.now, defer_metadata_refresh=True)
+
+        with source_with_service() as (_, server, registration):
+            def execute(initial, later):
+                server.fixture['models'] = initial
+                elapsed = 0
+
+                def advance(seconds):
+                    nonlocal elapsed
+                    elapsed += seconds
+                    self.assertLessEqual(elapsed, 15, 'bounded observation, even for empty/unsettled data')
+                    if elapsed >= 2:
+                        server.fixture['models'] = later
+
+                def settle(fetch, **policy):
+                    return settled_v2_model_ids(fetch, clock=lambda: elapsed, sleep=advance, **policy)
+
+                self.now += 1000
+                self.fetch.reset_mock()
+                with patch('src.sources.opencode_v2.settled_v2_model_ids', side_effect=settle):
+                    request = ModelsPriceRefresh()
+                    result = application(request).execute(request).to_json()
+                self.assertIsNone(result['error'])
+                self.fetch.assert_called_once_with(DOCS_API_BODY + PRICING_ARTICLE_PATH, 20)
+                self.assertEqual(self.now, result['view']['pricing_retrieved_at_ms'])
+                return result['view']
+
+            with patch('src.sources.opencode_v2.discover_v2_registration_candidate',
+                       return_value=ServiceRegistrationCandidate(registration, 'explicit')), \
+                    patch('src.web.composition.CacheDatabase', return_value=self.database), \
+                    patch('src.web.composition.GitHubCopilotPricingProvider', side_effect=prices), \
+                    patch.object(OpenCodeModelAvailabilitySource, 'available_model_ids',
+                                 return_value=('github-copilot/claude-opus-4.8',)) as cli:
+                before = execute([old, alias], [old, alias])
+                recovered = execute([old, alias], [alias, new])
+                empty = execute([], [])
+                unknown = execute([{}], [{}])
+                cli.assert_not_called()
+            self.assertEqual({'/api/info', '/api/model'}, {path for path, _ in server.requests})
+
+        def selected(view):
+            return {row['model'] for row in view['model_catalog']['rows'] if row['selectable']}
+
+        self.assertEqual({'Claude Opus 4.8'}, selected(before))
+        self.assertEqual({'Claude Opus 5.5'}, selected(recovered))
+        self.assertFalse(recovered['model_availability_unverified'])
+        self.assertEqual(set(), selected(empty))
+        self.assertTrue(empty['model_availability_empty'])
+        self.assertFalse(empty['model_availability_unverified'])
+        self.assertEqual({row['model'] for row in before['model_catalog']['rows']}, selected(unknown))
+        self.assertTrue(unknown['model_availability_unverified'])
+
+    def test_each_accepted_refresh_owns_a_job_separate_from_other_clicks_and_cached_reports(self):
         jobs = ReportJobs()
         self.addCleanup(jobs.close)
 
@@ -199,8 +265,7 @@ class PriceRefreshTests(unittest.TestCase):
         duplicate = jobs.submit(ModelsPriceRefresh())
         normal = jobs.submit(ReportRequest())
 
-        self.assertEqual(refresh, duplicate)
-        self.assertNotEqual(refresh, normal)
+        self.assertEqual(3, len({refresh, duplicate, normal}))
         jobs._jobs[refresh].update(status='failed')
         self.assertNotEqual(refresh, jobs.submit(ModelsPriceRefresh()), 'failure permits explicit retry')
 

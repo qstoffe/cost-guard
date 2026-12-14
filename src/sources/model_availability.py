@@ -66,6 +66,7 @@ def settled_v2_model_ids(
     interval: float = 0.3,
     quiet: float = 1.0,
     timeout: float = 6.0,
+    minimum_observation: float = 0.0,
 ) -> tuple[str, ...] | None:
     """Return a V2 model list only after it stops changing.
 
@@ -73,14 +74,18 @@ def settled_v2_model_ids(
     answers a well-formed empty list, then provider-by-provider partial lists
     while plugins load. Those snapshots are valid in shape but not proof.
     Warm services settle after one confirming poll; after any observed change
-    the list must stay unchanged for ``quiet`` seconds. Empty is proof only if
-    it persists until ``timeout``; a still-changing list is not established.
+    the list must stay unchanged for ``quiet`` seconds. Explicit revalidation
+    can also require a longer initial observation, to catch delayed additions
+    even when the first two snapshots agree. Empty is proof only at the deadline
+    and only after settling; a still-changing list is not established.
     """
-    deadline = clock() + timeout
+    started = clock()
+    deadline = started + timeout
     previous = model_ids_from_v2_snapshot(fetch())
     if previous is None:
         return None
-    stable_since, window = clock(), interval
+    stable_since = clock()
+    window = quiet if minimum_observation else interval
     while True:
         sleep(interval)
         current = model_ids_from_v2_snapshot(fetch())
@@ -89,10 +94,10 @@ def settled_v2_model_ids(
         now = clock()
         if {value.lower() for value in current} != {value.lower() for value in previous}:
             previous, stable_since, window = current, now, quiet
-        elif previous and now - stable_since >= window:
+        elif previous and now - stable_since >= window and now - started >= minimum_observation:
             return previous
         if now >= deadline:
-            return previous if not previous else None
+            return () if not previous and now - stable_since >= window else None
 
 
 class FallbackModelAvailabilitySource:

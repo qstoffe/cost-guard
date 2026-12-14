@@ -14,6 +14,7 @@ from unittest.mock import patch
 from development.tests.fixtures.dispatch_reports import quantum_report, durable_history_report, HistoryFixture
 from development.tests.fixtures.compact_reports import report_service, NOW
 from development.tests.fixtures.synthetic_month import SyntheticMonthSource
+from src.cache.web_archive import WebArchive
 from src.reports import ReportKind, ReportRequest
 from src.web.dispatch import DataDispatcher, cadence, usable
 from src.web.jobs import ReportJobs
@@ -208,7 +209,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertIsNotNone(self.dispatch.lookup(self.models)['result'])
         self.assertEqual(0, self.dispatch.entries[self.models]['failures'])
 
-    def test_age_boundary_and_qualified_sample_cadence(self):
+    def test_historical_age_does_not_invalidate_and_models_cadence_needs_no_history(self):
         for kind in (ReportKind.NORMAL, ReportKind.TOKEN_MIX, ReportKind.AI_STATS, ReportKind.COMPARISONS):
             value = result(1_000_000)
             value['scope'] = dict(kind=kind.value, timezone_id='UTC', local_day_start_ms=0)
@@ -216,9 +217,8 @@ class DispatcherTests(unittest.TestCase):
                 with self.subTest(kind=kind, minutes=minutes):
                     self.assertEqual(expected, usable(value, 1_000_000 + minutes * 60_000))
         self.assertFalse(usable(result(1_000_001), 1_000_000))
-        self.assertEqual(900, cadence(self.models, result(0, sample=99), True))
-        self.assertEqual(3600, cadence(self.models, result(0, sample=100), True))
-        self.assertEqual(3600, cadence(self.models, result(0, sample=100), False))
+        self.assertEqual(60, cadence(self.models, True))
+        self.assertEqual(2700, cadence(self.models, False))
 
     def test_worker_interruption_recovers_on_host_backoff_but_typed_blockers_do_not_loop(self):
         for kind in (ReportKind.TOKEN_MIX, ReportKind.AI_STATS):
@@ -446,21 +446,82 @@ class DispatcherTests(unittest.TestCase):
         self.assertIsNotNone(lookup['result'])
         self.assertEqual(before, len(self.jobs.values))
 
-    def test_price_refresh_invalidates_every_warm_projection_only_on_success(self):
+    def test_price_refresh_adopts_only_success_and_preserves_it_after_an_older_managed_result(self):
         self.dispatch.interest('one', 'models', True, self.models)
         key = self.dispatch.lookup(self.models)['id']
         self.jobs.values[key].update(status='complete', result=result(1_000_000))
         self.dispatch.tick()
-        failed = self.jobs.submit(self.models)
-        self.dispatch.price_refresh(failed)
+        failed = self.dispatch.submit_price_refresh()
         self.jobs.values[failed].update(status='failed', error='pricing_unavailable')
         self.dispatch.tick()
-        self.assertIsNotNone(self.dispatch.entries[self.models]['result'])
-        action = self.jobs.submit(self.models)
-        self.dispatch.price_refresh(action)
-        self.jobs.values[action].update(status='complete', result=result(1_000_000))
+        self.assertEqual(key, self.dispatch.lookup(self.models)['result_id'])
+        self.now += 1
+        action = self.dispatch.submit_price_refresh()
+        self.assertEqual('source', self.jobs.values[action]['request'].source_identity)
+        refreshed = result(1_001_000)
+        refreshed['source'].update(identity='source', pricing_signature='same-prices')
+        self.jobs.values[action].update(status='complete', result=refreshed)
         self.dispatch.tick()
-        self.assertIsNone(self.dispatch.entries[self.models]['result'])
+        self.assertEqual(action, self.dispatch.lookup(self.models)['result_id'])
+
+        self.dispatch.invalidate(pricing_signature='same-prices')
+        self.dispatch.tick()
+        self.assertEqual(action, self.dispatch.lookup(self.models)['id'], 'matching prices do not force a new job')
+        self.dispatch.invalidate(pricing_signature='different-prices')
+        self.dispatch.tick()
+        pending = self.dispatch.lookup(self.models)
+        self.assertEqual(action, pending['result_id'], 'changed prices trigger work without a cold table')
+        self.assertNotEqual(action, pending['id'])
+        self.jobs.values[pending['id']].update(status='complete', result=result(1_000_000))
+        self.dispatch.tick()
+        self.assertIs(refreshed, self.dispatch.lookup(self.models)['result'])
+
+    def test_models_revisit_and_open_tab_reconcile_from_the_committed_warm_frame(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        archive = WebArchive(Path(directory.name))
+        archive.initialize()
+        notices = []
+        writer = DataDispatcher(self.jobs, clock=lambda: self.now, wall_clock=lambda: self.now,
+            owner_kinds={ReportKind.NORMAL}, archive=archive, notify=lambda *notice: notices.append(notice))
+
+        def finish(key, name):
+            report = result(int(self.now * 1000), sample=0)
+            report['view']['model_catalog'] = dict(rows=[dict(publisher='Anthropic', model=name, selectable=True)])
+            self.jobs.values[key].update(status='complete', result=report)
+            writer.tick()
+
+        def cached_model():
+            return writer.lookup_models_cache()['result']['view']['model_catalog']['rows'][0]['model']
+
+        writer.interest('original', 'models', True, self.models)
+        writer.tick(identity='source')
+        first = writer.lookup_models_cache()['id']
+        finish(first, 'Opus 4.8')
+        writer.interest('original', 'watch', True)
+        self.now += 20
+        writer.interest('new-tab', 'models', True, self.models)
+        notices.clear()
+        writer.tick()
+        second = writer.lookup_models_cache()['id']
+        self.assertNotEqual(first, second, 'revisit need not wait for ordinary foreground cadence')
+        self.assertEqual('Opus 4.8', cached_model())
+        self.assertEqual([], notices, 'starting a warm revalidation is not a new publication')
+        finish(second, 'Opus 5.5')
+        self.assertEqual('Opus 5.5', cached_model())
+        self.assertIn((('models',), ('all',)), notices)
+
+        self.now += 20
+        writer.interest('new-tab', 'models', True, self.models)
+        writer.tick()
+        self.assertEqual(second, writer.lookup_models_cache()['id'], 'lease renewal is not another activation')
+        self.now += 55
+        writer.tick()
+        third = writer.lookup_models_cache()['id']
+        self.assertNotEqual(second, third, 'open Models revalidates without another navigation or click')
+        self.assertEqual('Opus 5.5', cached_model())
+        finish(third, 'Opus 4.8')
+        self.assertEqual('Opus 4.8', cached_model(), 'a later removal must also reconcile')
 
     def test_source_identity_must_be_proved_before_any_managed_admission(self):
         dispatch = DataDispatcher(self.jobs)

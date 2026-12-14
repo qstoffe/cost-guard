@@ -248,18 +248,20 @@ class ForegroundTests(unittest.TestCase):
         self.page.context.set_offline(False)
         expect(updated).to_be_visible()
 
-    def publish_model(self, name):
+    def publish_model(self, name, *, observed=None):
         view = project(model_report(include_model_catalog=True)).to_json()
         model = next(row for row in view['model_catalog']['rows'] if row['model'] == 'Reference')
         model['model'] = name
         reference = next(row for row in view['model_catalog']['rows'] if row['model'] == 'A')
         reference.update(publisher='Anthropic', model='Claude Opus 5.5')
-        result = dict(view=view, source=dict(status='acquired', observed_at_ms=self.now), observed_at_ms=self.now)
+        stamp = self.now if observed is None else observed
+        result = dict(view=view, source=dict(status='acquired', identity='fixture', observed_at_ms=stamp),
+                      observed_at_ms=stamp)
         self.host.model_snapshots.publish(dict(result=result, result_id=name, id=name, refresh='scheduled',
             stale=False, error=None, terminal=False, source_identity='fixture', projection_epoch=0), self.now)
 
     def test_models_recovers_from_missed_commit_without_starting_a_job(self):
-        self.publish_model('Original model')
+        self.publish_model('Original model', observed=self.now - 2000)
         self.open_view('#/models')
         original = self.page.get_by_text('Original model', exact=True).first
         expect(original).to_be_visible()
@@ -270,6 +272,17 @@ class ForegroundTests(unittest.TestCase):
         self.activate()
         expect(self.page.get_by_text('Replacement model', exact=True).first).to_be_visible(timeout=2000)
         self.within('Models')
+
+        # A cache read can still serve the pre-refresh projection after the page
+        # has displayed the fresh result. Verify it was actually read and settled.
+        self.blur()
+        self.publish_model('Earlier observation', observed=self.now - 1000)
+        with self.page.expect_response(lambda response: response.url.endswith('/api/data')) as passive:
+            self.activate()
+        self.assertEqual('Earlier observation', passive.value.json()['result_id'])
+        self.page.wait_for_function('!current.loading')
+        expect(self.page.get_by_text('Replacement model', exact=True).first).to_be_visible()
+        expect(self.page.get_by_text('Earlier observation', exact=True)).not_to_be_visible()
         self.assertEqual(jobs, len(self.jobs.jobs))
 
     def period_frames(self):

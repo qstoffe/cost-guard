@@ -654,8 +654,13 @@ async function acquire(state, background = false, prices = false, committedOnly 
           const revision = [job.publication_id || state.active, job.result.instance_id,
             job.result.sequence, CachedReports.observation(job.result)].join(':');
            if (demand && !prices && state.result && !state.withheld && state.dataRevision === revision) break;
-         if (state.section === 'models' && (!job.result.view || job.result.view.kind !== 'normal' ||
-             !['acquired', 'partial'].includes(job.result.source?.status))) throw new Error('report_unavailable');
+          if (state.section === 'models') {
+            if (!job.result.view || job.result.view.kind !== 'normal' ||
+                !['acquired', 'partial'].includes(job.result.source?.status)) throw new Error('report_unavailable');
+            // A cache read can race the writer committing an explicit refresh.
+            if (!prices && job.result.source.identity && state.result?.source?.identity === job.result.source.identity &&
+                state.result.source.observed_at_ms > job.result.source.observed_at_ms) break;
+          }
           if (state.section === 'ai-stats') {
             AIStatsView.remember(state, job.result);
             if (!state.result) throw new Error('report_unavailable');
