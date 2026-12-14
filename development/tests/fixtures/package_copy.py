@@ -33,8 +33,8 @@ def copy_package(destination: Path) -> Path:
             ignored.update(name for name in (".vs", "cache", "diagnostics", "logs", "releases") if name in names)
         if current == (ROOT / "development").resolve():
             ignored.add("logs")
-        if current == (ROOT / "config").resolve() and "user-config.jsonc" in names:
-            ignored.add("user-config.jsonc")
+        if current == (ROOT / "config").resolve():
+            ignored.update({"user-config.jsonc", "account-workdays.json"}.intersection(names))
         return ignored
 
     shutil.copytree(ROOT, root, ignore=ignore)

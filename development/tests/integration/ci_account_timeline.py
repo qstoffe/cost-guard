@@ -509,7 +509,7 @@ def chart_fixture(browser, root, source_setup=ChartSource, *, monthly=False):
         shutil.copyfile(ROOT / 'config/default-config.jsonc', config)
     high = subscription('github-copilot')
     if monthly:
-        quota = QuotaComponent('Monthly', 'fixed', used=Decimal(795), limit=Decimal(1000),
+        quota = QuotaComponent('Monthly', 'fixed', used=Decimal(795), remaining=Decimal(205), limit=Decimal(1000),
                                unit='AI credits', reset_at_ms=NOV_1 + 30 * DAY_MS)
         high = replace(high, quotas=(*high.quotas, quota))
     high = replace(high, quotas=(*high.quotas, QuotaComponent('Model weekly', scope='model', model_id='GPT-Test'),
@@ -824,6 +824,51 @@ def check(browser, root, screenshots=None):
               f'card-ready → complete chart paint {(completed_paint - card_seen) * 1000:.0f} ms (gated reads)')
 
 
+def check_workday_edits(page, chart, card, host):
+    from playwright.sync_api import expect
+
+    plot = chart.locator('.account-timeline-plot')
+    friday, saturday, monday = [plot.locator(f'[data-slot="{slot}"]') for slot in (5, 6, 8)]
+    reason = chart.locator('.account-timeline-tip-state')
+    edit = chart.get_by_role('button', name='Edit workdays', exact=True)
+    count = chart.get_by_text('2 manually excluded workdays', exact=True)
+    red = lambda i: plot.locator(f'.account-timeline-slot-label[data-bucket="{i}"] .account-timeline-non-working')
+    # $2.05 across 26 calendar days and 18 default workdays.
+    expect(card.get_by_text('Remaining: $0.11/workday', exact=True)).to_be_visible(timeout=20_000)
+    saturday.click()
+    expect(reason).to_have_text('Upcoming · Swedish non-working day')
+    expect(red(6)).to_be_visible()
+    assert not host.account_workdays.path.exists()
+    edit.click()
+    friday.click()
+    monday.tap()
+    expect(count).to_be_visible()
+    expect(red(5)).to_be_visible()
+    expect(reason).to_have_text('Upcoming · Manually excluded workday')
+    expect(card.get_by_text('Remaining: $0.13/workday', exact=True)).to_be_visible(timeout=20_000)
+    expect(card.get_by_text('Remaining: $0.08/day', exact=True)).to_be_visible()
+    with page.expect_response(lambda r: r.url.endswith('/api/accounts/workdays') and r.ok):
+        saturday.tap()
+    expect(reason).to_have_text('Upcoming · Manually included workday')
+    expect(red(6)).to_have_count(0)
+    chart.get_by_role('button', name='Done', exact=True).click()
+    page.reload()
+    page.get_by_role('link', name='Accounts', exact=True).click()
+    expect(count).to_be_visible(timeout=20_000)
+    saturday.click()
+    expect(reason).to_have_text('Upcoming · Manually included workday')
+    edit.click()
+    friday.click()
+    expect(red(5)).to_have_count(0)
+    expect(chart.get_by_text('1 manually excluded workday', exact=True)).to_be_visible()
+    chart.get_by_role('button', name='Reset shown days').click()
+    expect(red(6)).to_be_visible()
+    expect(red(8)).to_have_count(0)
+    expect(card.get_by_text('Remaining: $0.11/workday', exact=True)).to_be_visible(timeout=20_000)
+    chart.get_by_role('button', name='Done', exact=True).click()
+    print('Accounts workdays PASS: future mouse/touch edits, card pace, reload, reversal and reset')
+
+
 def check_range_totals(browser, root):
     """Exercise independent chart buckets and a native card that reports different usage."""
     from playwright.sync_api import expect
@@ -836,6 +881,7 @@ def check_range_totals(browser, root):
         chart = page.get_by_role('region', name='CCost', exact=True)
         name = 'GitHub Copilot Plus · account 1'
         card = page.locator('.watch-account-grid .account-card').filter(has=page.get_by_role('heading', name=name))
+        check_workday_edits(page, chart, card, host)
         card_month = card.locator('.watch-quota-summary').filter(has_text='Monthly').locator('.watch-period-cost')
         total = chart.get_by_role('listitem').filter(has_text=name).locator('.account-timeline-legend-value')
         names = chart.get_by_role('listitem').locator('.account-timeline-swatch + span')
