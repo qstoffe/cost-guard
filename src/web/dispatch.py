@@ -12,13 +12,16 @@ from src.analysis.cache import dependency_signature
 from src.analysis.ai_stats import POLICY as STATS_POLICY
 from src.analysis.timezones import calendar_periods
 from src.reports import ReportKind, ReportRequest
-from .jobs import MAX_PENDING
+from .jobs import MAX_PENDING, ModelsPriceRefresh
 from .model_snapshots import ModelSnapshots
 from .report_control import ManagedReport
 
 FINITE = (ReportKind.NORMAL, ReportKind.AI_STATS, ReportKind.TOKEN_MIX)
 DEFAULT_REQUESTS = tuple(ReportRequest(kind) for kind in FINITE)
 MODELS_REQUEST = DEFAULT_REQUESTS[0]
+MODELS_REVISIT_SECONDS = 15
+MODELS_FOREGROUND_SECONDS = 60
+MODELS_BACKGROUND_SECONDS = 2700
 BACKGROUND_STAGGER = 15
 RECENT_SECONDS = 1800
 SECTIONS = {'models', 'watch', 'accounts', 'sessions', 'session', 'token-mix', 'ai-stats', 'settings'}
@@ -70,10 +73,9 @@ def token_mix_coverage(result):
     return {'unknown': 0, 'partial': 1}.get(period.get('coverage'), 2)
 
 
-def cadence(request, result, foreground):
+def cadence(request, foreground):
     if request.kind is ReportKind.NORMAL:
-        qualified = (result or {}).get('view', {}).get('model_comparison_sample_size', 0)
-        return 3600 if qualified >= 100 else 900 if foreground else 2700
+        return MODELS_FOREGROUND_SECONDS if foreground else MODELS_BACKGROUND_SECONDS
     if request.kind is ReportKind.AI_STATS:
         return 900 if foreground else 1800
     return 300 if foreground else 1200
@@ -98,19 +100,25 @@ class DataDispatcher:
         self.owner_kinds = frozenset(owner_kinds)
         self.models = ModelSnapshots(archive, notify=notify) if archive is not None else None
 
-    def price_refresh(self, key):
+    def submit_price_refresh(self):
         with self.lock:
+            key = self.jobs.submit(ModelsPriceRefresh(source_identity=self.identity))
             self.price_actions.add(key)
+            return key
 
-    def invalidate(self):
+    def invalidate(self, *, pricing_signature=None):
         """Known projection dependency changed; no stale completed-job reuse."""
         with self.lock:
             self.projection_epoch += 1
-            for entry in self.entries.values():
+            for request, entry in self.entries.items():
                 if entry['job']:
                     self.jobs.cancel(entry['job'])
-                entry.update(job=None, result=None, result_id=None, due=0,
-                             terminal=False, error=None, failures=0)
+                entry.update(job=None, terminal=False, error=None, failures=0)
+                if request == MODELS_REQUEST and entry['result']:
+                    if not pricing_signature or entry['result']['source'].get('pricing_signature') != pricing_signature:
+                        entry['due'] = 0  # Recompute without clearing the warm table.
+                else:
+                    entry.update(result=None, result_id=None, due=0)
             self._publish_models()
 
     def _prices(self):
@@ -118,8 +126,18 @@ class DataDispatcher:
             snapshot = self.jobs.snapshot(key)
             if not snapshot or snapshot['status'] in {'complete', 'failed', 'cancelled'}:
                 self.price_actions.discard(key)
-                if snapshot and snapshot['status'] == 'complete' and not (snapshot.get('result') or {}).get('error'):
-                    self.invalidate()
+                if not snapshot or snapshot['status'] != 'complete':
+                    continue
+                result = snapshot.get('result')
+                if not usable(result, int(self.wall_clock() * 1000)):
+                    continue
+                source = result['source']
+                if self.identity and source.get('identity') == self.identity:
+                    entry = self._entry(MODELS_REQUEST)
+                    now = self.clock()
+                    entry.update(result=result, result_id=key, finished=now, requested=False,
+                        due=now + cadence(MODELS_REQUEST, MODELS_REQUEST in self._foreground()))
+                self.invalidate(pricing_signature=source.get('pricing_signature'))
 
     def _entry(self, request):
         if request not in self.entries:
@@ -144,6 +162,7 @@ class DataDispatcher:
             self._expire()
             if tab not in self.tabs and len(self.tabs) >= 16:
                 raise RuntimeError('busy')
+            previous = self.tabs.get(tab, {})
             self.tabs[tab] = dict(section=section, visible=visible, request=request, history=history,
                                    archive_request=archive_request, account_period=account_period, touched=self.clock())
             if request:
@@ -154,7 +173,11 @@ class DataDispatcher:
                 if visible and entry['job'] and request.kind is ReportKind.AI_STATS and hasattr(self.jobs, 'select_scope'):
                     self.jobs.select_scope(entry['job'], request.stats_scope)
                 if entry['result'] and not entry['failures']:
-                    entry['due'] = min(entry['due'], entry['finished'] + cadence(request, entry['result'], True))
+                    delay = cadence(request, True)
+                    if (request == MODELS_REQUEST and visible
+                            and (not previous.get('visible') or previous.get('request') != request)):
+                        delay = MODELS_REVISIT_SECONDS
+                    entry['due'] = min(entry['due'], entry['finished'] + delay)
             return {'lease_seconds': LEASE_SECONDS}
 
     def account_timeline_foreground(self):
@@ -278,7 +301,11 @@ class DataDispatcher:
             if request.kind is ReportKind.AI_STATS and scoped:
                 ready = ready and scoped.get(request.stats_scope, {}).get('ready') is True
             ready = ready and not old_schema
+            if request == MODELS_REQUEST and ready:
+                ready = snapshot['status'] == 'complete' and usable(result, int(self.wall_clock() * 1000))
             replace_result, degraded = ready, False
+            if request == MODELS_REQUEST and ready and entry['result']:
+                replace_result = result['source']['observed_at_ms'] >= entry['result']['source']['observed_at_ms']
             token_mix = request.kind is ReportKind.TOKEN_MIX
             if token_mix and ready:
                 now = int(self.wall_clock() * 1000)
@@ -293,9 +320,9 @@ class DataDispatcher:
                 continue
             entry['job'] = None
             if snapshot['status'] == 'complete' and ready:
-                delay = cadence(request, result, request in self._foreground())
+                delay = cadence(request, request in self._foreground())
                 # Stable per-product spread; missed periods coalesce to one turn.
-                spread = int(dependency_signature(str(request))[:4], 16) % 90
+                spread = int(dependency_signature(str(request))[:4], 16) % (15 if request == MODELS_REQUEST else 90)
                 if degraded:
                     delay, spread = 30, spread % 15  # Reconcile coverage sooner on the low-priority lane.
                 entry.update(due=self.clock() + delay + spread, terminal=False, finished=self.clock(), requested=False)

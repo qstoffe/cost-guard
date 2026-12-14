@@ -30,6 +30,8 @@ class ReportWorkerStopError(RuntimeError):
 class ModelsPriceRefresh(ReportRequest):
     """Web-only explicit pricing action, distinct from a cached Normal capture."""
 
+    source_identity: str = ''
+
 
 def parse_report(value):
     page_fields = {"session_page_size", "session_offset", "session_catalog_revision"}
@@ -185,7 +187,8 @@ class ReportJobs:
                     if (not isinstance(request, ManagedReport) and job['status'] == 'complete' and stats_jobs.ready(job, request.stats_scope)
                             and time.monotonic() - job.get('finished_at', 0) < 60):
                         return key
-                if job["request"] == request and job["status"] in {"queued", "running"}:
+                if (not isinstance(request, ModelsPriceRefresh) and job["request"] == request
+                        and job["status"] in {"queued", "running"}):
                     return key
                 if (not isinstance(request, ManagedReport) and request.kind in {ReportKind.TOKEN_MIX, ReportKind.COMPARISONS} and job["request"] == request
                         and job["status"] == "complete" and time.monotonic() - job.get("finished_at", 0) < 60):

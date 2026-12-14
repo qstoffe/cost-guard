@@ -8,6 +8,7 @@ from src.cache import CacheDatabase, CacheRepository
 from src.config import load_configuration
 from src.pricing.github_copilot import GitHubCopilotPricingProvider
 from src.reports import ReportKind, ReportService
+from src.sources.opencode_v2 import OpenCodeV2Source
 from src.sources.selection import SourceSelector
 
 from .jobs import ModelsPriceRefresh
@@ -32,16 +33,22 @@ def application(request, *, read_admission=None, history_checkpoint=None, publis
     config = load_configuration(root).values
 
     def factory(now, progress):
-        selection = SourceSelector().select(str(config["openCode"]["source"]))
+        refresh_prices = isinstance(request, ModelsPriceRefresh)
+        models_only = request.kind in {ReportKind.NORMAL, ReportKind.ALL_MODELS}
+        source_options = dict(inspect_migration_gap=False) if models_only else {}
+        if refresh_prices:
+            source_options["v2_factory"] = lambda: OpenCodeV2Source(
+                timeout_seconds=1.0, thorough_model_availability=True)
+        selection = SourceSelector(**source_options).select(str(config["openCode"]["source"]))
         if read_admission is not None:
             selection.source.read_admission = read_admission
-        if isinstance(request, ManagedReport) and request.source_identity:
+        expected_identity = getattr(request, 'source_identity', '')
+        if expected_identity:
             from .dispatch import source_identity
             from src.reports.ai_stats import StatsCheckpointError
-            if source_identity(selection) != request.source_identity:
+            if source_identity(selection) != expected_identity:
                 raise StatsCheckpointError('source_identity_changed')
         cache = open_cache(root)
-        refresh_prices = isinstance(request, ModelsPriceRefresh)
         price_options = dict(defer_metadata_refresh=True) if isinstance(request, ManagedReport) else {}
         provider = GitHubCopilotPricingProvider(cache=cache,
             max_age_hours=876000 if isinstance(request, ManagedReport) else float(config.get("pricingMaxAgeHours", 1)),
@@ -49,10 +56,13 @@ def application(request, *, read_admission=None, history_checkpoint=None, publis
         # Strict fetch precedes acquisition. A failed request cannot publish a new
         # report/date, and this isolated job never refreshes Live's subscriptions.
         catalog = provider.refresh_catalog() if refresh_prices else None
+        # A single CLI snapshot cannot qualify an unsettled explicit V2 read.
+        availability = (selection.source if refresh_prices and isinstance(selection.source, OpenCodeV2Source)
+                        else _model_availability_source(selection))
         service = ReportService(selection=selection,
             pricing_provider=provider,
             account_provider=None, account_providers=(),
-            model_availability_source=_model_availability_source(selection),
+            model_availability_source=availability,
             cache_repository=cache, config=config, now_ms=now, progress=progress,
             cache_token_mix_history=True)
         service.catalog = catalog  # Pin one coherent valuation/catalog for this job.

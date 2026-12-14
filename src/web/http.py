@@ -392,10 +392,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                         if not readiness["ready"]:
                             self.reply(503, {"error": readiness["error"], "retryable": readiness["retryable"]})
                             return
-                    key = self.server.jobs.submit(request)
                     dispatcher = getattr(self.server.lifecycle, 'dispatcher', None)
-                    if self.path == '/api/models/refresh' and dispatcher:
-                        dispatcher.price_refresh(key)
+                    key = (dispatcher.submit_price_refresh() if self.path == '/api/models/refresh' and dispatcher
+                           else self.server.jobs.submit(request))
                 except ReportWorkerStopError:
                     raise
                 except RuntimeError:

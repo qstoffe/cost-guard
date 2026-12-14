@@ -140,6 +140,7 @@ class OpenCodeV2Source:
         candidate: ServiceRegistrationCandidate | None = None,
         timeout_seconds: float = 10.0,
         record_connectivity: bool = True,
+        thorough_model_availability: bool = False,
     ):
         if registration_path is not None and candidate is not None:
             raise ValueError("Specify registration_path or candidate, not both")
@@ -156,6 +157,7 @@ class OpenCodeV2Source:
         self._connection_lock = threading.RLock()
         self._reads_cancelled = threading.Event()
         self._timeout_seconds = timeout_seconds
+        self._thorough_model_availability = thorough_model_availability
         self._endpoint: V2Endpoint | None = None
         self._endpoint_marker: tuple[int, ...] | None = None
         self._catalog_cache: tuple[_NativeSession, ...] | None = None
@@ -436,7 +438,14 @@ class OpenCodeV2Source:
     def available_model_ids(self) -> tuple[str, ...] | None:
         """Use the selected registered service's settled global model list."""
         client = self._client()
-        return settled_v2_model_ids(lambda: client.json("/api/model"))
+
+        def fetch():
+            return client.json("/api/model")
+
+        if self._thorough_model_availability:
+            return settled_v2_model_ids(fetch, interval=0.5, quiet=1.5, timeout=9.0,
+                                        minimum_observation=4.0)
+        return settled_v2_model_ids(fetch)
 
     def model_identities_current(self, models):
         self._current_endpoint()

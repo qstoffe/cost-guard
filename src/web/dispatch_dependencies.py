@@ -44,7 +44,7 @@ class DispatchDependencies:
             return True
         signature = catalog.analysis_signature if catalog else None
         if self.price_signature is not None and signature != self.price_signature:
-            dispatcher.invalidate()
+            dispatcher.invalidate(pricing_signature=signature)
         self.price_signature = signature
         self.reference_signature = getattr(catalog, 'diagnostic_signature', signature)
         return True
