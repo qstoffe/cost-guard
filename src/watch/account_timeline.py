@@ -14,7 +14,7 @@ from src.analysis.coverage import snapshot_coverage_complete
 from src.analysis.model_identity import current
 from src.analysis.period_ccost import PeriodCCostIndex, reconcile_usage
 from src.analysis.valuation import physical_usage_key
-from src.application.account_timeline import account_roster, seed_today, timeline_view
+from src.application.account_timeline import account_roster, seed_today, timeline_view, workday_overlay
 from src.application.session_quota import source_scope
 from src.cache.session_scope import snapshot_scope
 from src.cache.web_archive import ACCOUNT_ACCRUAL
@@ -425,17 +425,20 @@ class AccountTimeline:
         self.background_start = None
         self.closed = False
 
-    def lookup(self, period, revision=None, *, zone=None):
+    def lookup(self, period, revision=None, *, zone=None, calendar=None):
         if self.snapshots is not None:
-            return self.snapshots.lookup(period, revision, zone=zone, now=time_ns() // 1_000_000)
+            return self.snapshots.lookup(period, revision, zone=zone, now=time_ns() // 1_000_000, calendar=calendar)
         with self.lock:
             value = self.seeded.get(period, self.results.get(period))
             marker, current = self.marker, self.frame_revision
             roster, ready = self.public_roster, self.public_ready
             acquiring = ready and period in self.active_periods and monotonic() < self.active_until
-        return dict(scope=marker, revision=current, unchanged=value is not None and revision == current,
-                      view=value if revision != current else None, series=roster if value is None else (), ready=ready,
-                      acquiring=acquiring)
+        reply = dict(scope=marker, revision=current, unchanged=value is not None and revision == current,
+                     view=value if revision != current else None, series=roster if value is None else (), ready=ready,
+                     acquiring=acquiring)
+        if calendar is not None:
+            reply['workdays'] = workday_overlay(value, calendar)
+        return reply
 
     def _publish_snapshots(self, periods, zone, now):
         if self.snapshots is not None:

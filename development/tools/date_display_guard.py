@@ -10,6 +10,9 @@ PYTHON_EXCEPTIONS = {
     "src/analysis/valuation.py": {
         "datetime.fromtimestamp(entry.completed_at_ms / 1000, timezone.utc).strftime('%Y-%m-%d')": 1,
     },  # UTC accounting index
+    "src/application/account_timeline.py": {
+        "datetime.fromtimestamp(start // 1000, zone).date().isoformat()": 1,
+    },  # wire calendar identity for earlier chart frames
     "src/application/live_projection.py": {
         "datetime.fromtimestamp(value.daily_usage.day_start_ms / 1000, tz=resolve_timezone(timezone_id)).date().isoformat()": 1,
     },  # date-range arithmetic, not display
@@ -31,6 +34,7 @@ PYTHON_EXCEPTIONS = {
         "f'{datetime.now().astimezone():%Y-%m-%d}'": 1,
         "f'{datetime.now():%Y%m%d-%H%M%S}'": 1,
     },  # diagnostic records and filenames
+    "src/web/account_workdays.py": {"day.isoformat()": 1, "key.isoformat()": 1},  # persisted calendar identities
 }
 
 DATE_DIRECTIVE = re.compile(r"%[YymdHIMSfzZbBpaAxXcjuUwWVgG]")

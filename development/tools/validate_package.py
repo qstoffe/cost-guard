@@ -174,6 +174,8 @@ def check_required_layout(root: Path, results: Results) -> None:
             results.fail("retired layout", f"retired top-level path must not ship: {name}")
     if (root / "development/logs").exists():
         results.fail("runtime artifact", "generated development/logs must not ship")
+    if (root / "config/account-workdays.json").exists():
+        results.fail("runtime artifact", "local account workdays must not ship")
     for path in root.glob("*.py"):
         results.fail("retired layout", f"root Python entrypoints must live under src/: {path.name}")
 
@@ -593,8 +595,8 @@ def main(argv: list[str] | None = None) -> int:
                 ignored.update(name for name in (".vs", "cache", "diagnostics", "logs", "releases") if name in names)
             if current == root / "development":
                 ignored.add("logs")
-            if current == (root / "config").resolve() and "user-config.jsonc" in names:
-                ignored.add("user-config.jsonc")
+            if current == (root / "config").resolve():
+                ignored.update({"user-config.jsonc", "account-workdays.json"}.intersection(names))
             return ignored
         with tempfile.TemporaryDirectory(prefix="cost-guard-validation-view-") as tmp:
             view = Path(tmp) / "package"

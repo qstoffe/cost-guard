@@ -1,4 +1,5 @@
 """Explicit immutable Watch export. No raw provider/source observations."""
+from dataclasses import replace
 from datetime import datetime
 
 from .contracts import ObjectValue, record
@@ -11,6 +12,7 @@ from .reference_cost import issue_records
 from .model_help import prompt_display_help
 from src.analysis.metric_evidence import EMPTY_HISTORY
 from src.analysis.model_quota_comparison import STALE_MS
+from src.analysis.quota_pace import customize_workday_pace
 from src.analysis.timezones import local_date_range, resolve_timezone
 
 
@@ -126,20 +128,27 @@ def model_quota_comparison(item, comparisons, now_ms):
     return record(id=key, reference=comparison.get("reference"), rows=tuple(rows))
 
 
-def watch_accounts(value, now_ms, offers=None, comparisons=None):
+def watch_accounts(value, now_ms, offers=None, comparisons=None, *, calendar_name="", overrides=None):
     if value is None:
         return None
     # Reset display follows the existing Live publication clock, not the last
     # account-history projection. Native observation timestamps remain untouched.
     accounts = []
     for item in value.accounts:
+        if overrides:
+            periods = tuple(replace(period, pace=customize_workday_pace(
+                period.pace, period.quota, calendar_name, overrides)) if period.pace is not None
+                and period.quota.label.casefold() in {"month", "monthly"}
+                else period for period in item.quota_periods)
+            item = replace(item, quota_periods=periods)
         projected = watch_account(item, offers)
         detail = model_quota_comparison(item, comparisons, now_ms) if comparisons else None
         accounts.append(projected if detail is None else ObjectValue(projected.fields + (("model_quota", detail),)))
     return record(now_ms=now_ms, accounts=tuple(accounts))
 
 
-def project_live(value, timezone_id="UTC", ccost_display_unit="credits"):
+def project_live(value, timezone_id="UTC", ccost_display_unit="credits", *,
+                 calendar_name="", workday_overrides=None):
     rows = []
     for row in value.rows:
         tool = row.tool
@@ -197,7 +206,8 @@ def project_live(value, timezone_id="UTC", ccost_display_unit="credits"):
             prompt_count=value.daily_usage.prompt_count, prompt_count_complete=value.daily_usage.prompt_count_complete),
         daily_state=value.daily_state,
         today_pending=value.today_pending,
-        accounts=watch_accounts(value.quota, value.now_ms, value.quota_capacity_offers, value.model_quota_comparisons),
+         accounts=watch_accounts(value.quota, value.now_ms, value.quota_capacity_offers, value.model_quota_comparisons,
+             calendar_name=calendar_name, overrides=workday_overrides),
         quota_stale=value.quota_stale,
         quota_recovering_count=len(value.quota_recovering_accounts),
         recent_model_notice=value.recent_model_notice,

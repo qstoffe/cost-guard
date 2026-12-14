@@ -5,7 +5,7 @@ included amount over the remaining days of the provider-reported period.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -30,6 +30,23 @@ def is_workday(day: date, calendar_name: str) -> bool:
     return str(calendar_name or "").strip().upper() != "SE" or day not in swedish_public_holidays(day.year)
 
 
+def _last_quota_day(reset_at_ms):
+    return datetime.fromtimestamp((reset_at_ms - 1) / 1000, timezone.utc).date()
+
+
+def customize_workday_pace(pace, component, calendar_name, overrides):
+    """Apply sparse date changes to an already projected quota interval."""
+    last = _last_quota_day(component.reset_at_ms)
+    first = last - timedelta(days=pace.days - 1)
+    workdays = pace.workdays + sum(
+        working - is_workday(day, calendar_name)
+        for day, working in overrides.items() if first <= day <= last
+    )
+    if workdays == pace.workdays:
+        return pace
+    return replace(pace, workdays=workdays, per_workday=component.remaining / workdays if workdays else None)
+
+
 def quota_pace(
     component: QuotaComponent, *, now_ms: int, timezone_id: str, workday_calendar: str,
 ) -> QuotaPace | None:
@@ -39,7 +56,7 @@ def quota_pace(
         return None
     # The last instant before reset names the period's final (provider) day;
     # today is the user's local date and always counts as one remaining day.
-    last_day = datetime.fromtimestamp((component.reset_at_ms - 1) / 1000, timezone.utc).date()
+    last_day = _last_quota_day(component.reset_at_ms)
     today = datetime.fromtimestamp(now_ms / 1000, timezone.utc).astimezone(resolve_timezone(timezone_id)).date()
     if last_day < today:
         return None
