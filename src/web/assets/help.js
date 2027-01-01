@@ -5,6 +5,10 @@ const ContextHelp = (() => {
   const durations = new WeakSet();
   const warnings = new WeakSet();
   const sessionNames = new WeakSet();
+  const legends = new WeakSet();
+  function legend(rows) {
+    legends.add(rows); return rows;
+  }
   function sessionName(icon, status, name) {
     const value = {icon, status, name};
     sessionNames.add(value); return value;
@@ -102,7 +106,19 @@ const ContextHelp = (() => {
       if (target && target !== active && !target.contains(active)) return;
       const content = entries.get(active).content;
       const value = typeof content === 'function' ? content() : content;
-      if (warnings.has(value)) {
+      if (legends.has(value)) {
+        if (fragments?.kind !== 'legend' || fragments.length !== value.length) {
+          fragments = value.map(() => doc.createElement('span'));
+          fragments.kind = 'legend';
+          panel.replaceChildren(...fragments);
+        }
+        value.forEach(({ink, text}, index) => {
+          const row = fragments[index];
+          row.style.setProperty('--key', ink);
+          row.className = 'help-legend-entry';
+          fragmentText(row, text);
+        });
+      } else if (warnings.has(value)) {
         if (fragments?.kind !== 'warning') {
           const before = doc.createElement('span'), warning = doc.createElement('span');
           warning.className = 'context-help-warning';
@@ -199,7 +215,8 @@ const ContextHelp = (() => {
       keyboard = false;
       if (active && (entries.get(active).pointerTarget.contains(event.target) || panel.contains(event.target))) pointerInteraction(event);
       cancelOpening();
-      if (active && !active.contains(event.target) && !panel.contains(event.target)) close(true);
+      if (active && !active.contains(event.target) && !entries.get(active).pointerTarget.contains(event.target) &&
+          !panel.contains(event.target)) close(true);
       if (blocked && !blocked.contains(event.target)) blocked = null;
     }, true);
     doc.addEventListener?.('focusin', event => {
@@ -271,7 +288,7 @@ const ContextHelp = (() => {
     listen(pointerTarget, 'pointerleave', () => owner().leave(target));
     listen(target, 'focus', () => owner().focus(target));
     listen(target, 'blur', () => owner().blur(target));
-    listen(target, 'click', () => {
+    listen(passive && pointerTarget.contains(target) ? pointerTarget : target, 'click', () => {
       const selection = target.ownerDocument.getSelection?.();
       if (passive && selection && !selection.isCollapsed &&
           (target.contains(selection.anchorNode) || target.contains(selection.focusNode))) return;
@@ -291,10 +308,10 @@ const ContextHelp = (() => {
     action.textContent = ''; action.append(label); action.className = 'help-action';
     attach(action, content, passive, label); return label;
   }
-  function value(target, content) {
+  function value(target, content, pointerTarget = target) {
     if (entries.has(target)) return attach(target, content, true);
     target.className = (target.className || '') + ' help-value'; target.tabIndex = 0;
-    attach(target, content, true);
+    attach(target, content, true, pointerTarget);
     const keydown = event => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault(); controller(target.ownerDocument).click(target, true);
@@ -319,5 +336,5 @@ const ContextHelp = (() => {
   }
   function refresh(target) { documents.get(target.ownerDocument)?.refresh(target); }
   function dismiss(target) { documents.get(target.ownerDocument)?.dismiss(target); }
-  return {attach, button, heading, value, timedAction, clearValue, refresh, dismiss, runningDuration, warningParagraph, sessionName, HOVER_DELAY};
+  return {attach, button, heading, value, timedAction, clearValue, refresh, dismiss, runningDuration, warningParagraph, sessionName, legend, HOVER_DELAY};
 })();

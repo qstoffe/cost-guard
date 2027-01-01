@@ -1,7 +1,7 @@
 """Product version metadata kept in one runtime location."""
-VERSION = "81.162"
+VERSION = "81.163"
 DISPLAY_VERSION = f"v{VERSION}"
-RELEASE_DATE = "2027-01-01"
+RELEASE_DATE = "2027-01-02"
 PRODUCT_NAME = "Cost Guard"
 
 

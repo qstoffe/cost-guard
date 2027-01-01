@@ -370,9 +370,9 @@ const AccountCards = (() => {
       this.content.append(scroll);
     }
   }
-  function compactQuotaHelp(primary, windowLabel) {
+  function compactQuotaHelp(primary) {
     const capacity = display(primary.quota, 'capacity_amount');
-    const summary = `Capacity: ${capacity === '?' ? 'N/A' : capacity}\nNext reset: ${display(primary, 'mini_reset')}${windowLabel}`;
+    const summary = `Capacity: ${capacity === '?' ? 'N/A' : capacity}\nNext reset: ${display(primary, 'mini_reset')}`;
     const pace = primary.quota.ccost_pace;
     if (!pace) return summary;
     const lines = [];
@@ -384,6 +384,22 @@ const AccountCards = (() => {
       if (workday && workday !== 'N/A') lines.push(`CCost Remaining/workday: ${workday}`);
     }
     return lines.length ? `${summary}\n\n${lines.join('\n')}` : summary;
+  }
+  function compactQuotas(item) {
+    // Keep colours and legend order independent of blocking promotion and fill length.
+    const rows = [item.primary, ...item.secondary].sort((a, b) =>
+      a.quota.label.localeCompare(b.quota.label, 'en', {numeric: true}));
+    return rows.map((row, index) => {
+      const q = row.quota, view = ReportView.quotaView(q, row);
+      const label = ReportView.quotaLabel(q).replace(/^(\d+)(?:-hours?|h)$/i, '$1H');
+      const usage = q.unlimited ? 'Unlimited' : view.percent === '—' ? 'Usage unavailable' : `${view.percent} ${view.mode}`;
+      const warning = row.restricted ? ' · provider restriction' : '';
+      const ink = row === item.primary && view.exhausted ? 'var(--error)' :
+        rows.length === 1 ? 'var(--watch-quota-fill)' : `var(--quota-${index % 6})`;
+      const text = `${label} · ${usage}${warning}\n${compactQuotaHelp(row)}` +
+        (q.last_known ? '\nShowing the last known quota.' : '');
+      return {row, view, label, usage, warning, ink, text};
+    });
   }
   // Shared compact subscription presenter; owns neither acquisition nor PiP.
   class CompactView {
@@ -397,8 +413,23 @@ const AccountCards = (() => {
       };
       this.root = this.el('ul', undefined, 'mini-accounts');
       this.root.tabIndex = 0;
-      this.root.setAttribute('aria-label', 'Primary subscription usage and same-period observed CCost');
+      this.root.setAttribute('aria-label', 'Subscription usage and same-period observed CCost');
       this.lines = new Map();
+    }
+    layers(track, name, rows) {
+      const layers = rows.filter(({row, view}) => !row.quota.unlimited && view.fraction != null)
+        .sort((a, b) => b.view.fraction - a.view.fraction);
+      track.hidden = !layers.length;
+      while (track.children.length > layers.length) track.children[track.children.length - 1].remove();
+      layers.forEach(({view, label, ink, usage, warning}, index) => {
+        const bar = track.children[index] || this.el('progress');
+        if (!track.children[index]) track.append(bar);
+        bar.max = 1; bar.value = view.fraction;
+        bar.style.color = ink;
+        bar.style.setProperty('--inset', `min(${index}px, ${45 * index / layers.length}%)`);
+        bar.setAttribute('aria-label', `${name} · ${label} ${view.mode}`);
+        bar.setAttribute('aria-valuetext', usage + warning + (view.exhausted ? ' · exhausted' : ''));
+      });
     }
     update(view) {
       const text = ReportView.text, display = ReportView.display;
@@ -410,25 +441,19 @@ const AccountCards = (() => {
         if (!line) {
           line = this.el('li');
           const label = this.el('div'); label.append(this.el('span'));
-          ContextHelp.value(label.children[0], () => line.helpText || '');
-          line.append(label, this.el('progress')); this.lines.set(key, line);
+          line.append(label, this.el('div', undefined, 'mini-track'));
+          ContextHelp.value(label.children[0], () => line.helpText, line);
+          this.lines.set(key, line);
         }
-        const warning = primary.restricted ? ' · provider restriction' : '';
         ReportView.bind(line, () => {
-          const quota = ReportView.quotaView(primary.quota, primary);
-          const used = primary.quota.unlimited ? 'Unlimited' : quota.percent === '—' ? 'Usage unavailable' : quota.percent + ' ' + quota.mode;
-          const windowLabel = item.blocking_quota ? ' · ' + ReportView.quotaLabel(primary.quota) : '';
-          line.helpText = compactQuotaHelp(primary, windowLabel);
-          if (primary.quota.last_known)
-            line.helpText += '\nShowing the last known quota.';
-          text(line.children[0].children[0], `${obs.label}${windowLabel} · ${used} (${display(primary.quota, 'ccost_' + quota.mode)})${warning}`);
+          const rows = compactQuotas(item);
+          const {view: quota, label, usage, warning} = rows.find(entry => entry.row === primary);
+          const windowLabel = rows.length > 1 || item.blocking_quota ? ' · ' + label : '';
+          line.helpText = ContextHelp.legend(rows.map(({ink, text}) => ({ink, text})));
+          text(line.children[0].children[0], `${obs.label}${windowLabel} · ${usage} (${display(primary.quota, 'ccost_' + quota.mode)})${warning}`);
+          this.layers(line.children[1], obs.label, rows);
           ContextHelp.refresh(line);
           line.className = quota.exhausted && quota.mode === 'remaining' ? 'mini-exhausted' : primary.restricted ? 'mini-warning' : '';
-          const bar = line.children[1]; bar.hidden = primary.quota.unlimited || primary.used_fraction == null;
-          bar.max = 1; bar.value = quota.fraction ?? 0;
-          bar.className = quota.exhausted && !bar.hidden ? 'mini-exhausted' : '';
-          bar.setAttribute('aria-label', obs.label + ' · ' + primary.quota.label + ' ' + quota.mode);
-          bar.setAttribute('aria-valuetext', used + warning + (quota.exhausted ? ' · exhausted' : ''));
         });
         wanted.push(line);
       }

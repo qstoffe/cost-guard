@@ -18,12 +18,14 @@ module.exports = async ({command,evaluate,until,key,owner,mini,checks,fixture,in
       '\nCCost Remaining/workday: '+ReportView.display(pace,'ccost_per_workday');
   })()`);
   const assertOpen = async (id,text) => {
-    await until(id,`${open} && ${panel}.textContent===${JSON.stringify(text)}`);
+    await until(id,`${open} && ${panel}.lastElementChild?.textContent.endsWith(${JSON.stringify(text)})`);
     const facts = await evaluate(id,`(() => {const p=${panel}, r=p.getBoundingClientRect();return {
-      panels:document.querySelectorAll('[role=tooltip]').length,
+      panels:document.querySelectorAll('[role=tooltip]').length,entries:p.children.length,
+      keys:[...p.children].every((entry,i)=>getComputedStyle(entry,'::before').backgroundColor===
+        getComputedStyle(paceRow.querySelector('progress[aria-label*="'+(i?'Monthly':'5H')+'"]')).color),
       whiteSpace:getComputedStyle(p).whiteSpace, fits:r.left>=0 && r.top>=0 && r.right<=innerWidth &&
         r.bottom<=innerHeight && p.scrollHeight<=p.clientHeight};})()`);
-    assert.deepEqual(facts,{panels:1,whiteSpace:'pre-line',fits:true});
+    assert.deepEqual(facts,{panels:1,entries:2,keys:true,whiteSpace:'pre-line',fits:true});
   };
 
   await command('Emulation.setDeviceMetricsOverride',{width:360,height:720,deviceScaleFactor:1,mobile:false},owner);
@@ -36,7 +38,7 @@ module.exports = async ({command,evaluate,until,key,owner,mini,checks,fixture,in
     assert.match(credits,/^Capacity: ~6130 Credits\nNext reset: [^\n]+\n\nCCost Remaining\/day: 600\nCCost Remaining\/workday: 1800$/);
     await evaluate(id,`(() => {
       window.paceLabel=document.querySelector('${selector}');
-      window.paceRow=paceLabel.closest('li'); window.paceBar=paceRow.querySelector('progress');
+      window.paceRow=paceLabel.closest('li'); window.paceBar=paceRow.querySelector('.mini-track');
       paceLabel.scrollIntoView({block:'nearest'});
     })()`);
     assert.deepEqual(await evaluate(id,`({stops:paceRow.querySelectorAll('[tabindex="0"]').length,
@@ -74,10 +76,18 @@ module.exports = async ({command,evaluate,until,key,owner,mini,checks,fixture,in
     assert.notEqual(reset.split('\n\n')[1],usd.split('\n\n')[1]);
     await assertOpen(id,reset);
     assert.equal(await evaluate(id,`paceLabel===document.querySelector('${selector}') &&
-      paceRow===paceLabel.closest('li') && paceRow.querySelector('progress')===paceBar && paceBar.value===.15 &&
+       paceRow===paceLabel.closest('li') && paceRow.querySelector('.mini-track')===paceBar && paceBar.children[0].value===.15 &&
       !/CCost Remaining/.test(paceRow.textContent) && paceLabel.getAttribute('aria-describedby')==='context-help'`),true);
     if (input==='keyboard') assert.equal(await evaluate(id,`document.activeElement===paceLabel`),true);
-    if (input==='mouse') assert.equal(await evaluate(id,`paceLabel.matches(':hover')`),true);
+    if (input==='mouse') assert.equal(await evaluate(id,`paceRow.matches(':hover') || ${panel}.matches(':hover')`),true);
+    if(input==='mouse'){
+      await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:0,y:0},id);
+      await until(id,`!${open}`);
+      const point=await evaluate(id,`(()=>{const r=paceBar.getBoundingClientRect();return {x:r.left+3,y:r.top+r.height/2}})()`);
+      await command('Input.dispatchMouseEvent',{type:'mouseMoved',...point},id);
+      await until(id,open);
+      await assertOpen(id,await expected());
+    }
     await key(id,'Escape');
     assert.equal(await evaluate(id,open),false);
     checks.push(`${id===owner?'Watch':'native Document PiP'}: ${input}, responsive fit, Classic/Web light/dark, Credits/USD and open same-node help after Live reset.`);
