@@ -300,6 +300,7 @@ def easter_sunday(year: int) -> date:
     return date(year, month, day)
 
 
+@lru_cache(maxsize=32)
 def swedish_public_holidays(year: int) -> frozenset[date]:
     dates = {
         date(year, 1, 1), date(year, 1, 6), date(year, 5, 1), date(year, 6, 6),

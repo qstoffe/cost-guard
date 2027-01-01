@@ -9,7 +9,6 @@ from decimal import Decimal
 
 from src.analysis.account_timeline import timeline_window
 from src.analysis.period_ccost import account_usage_routes, monthly_quota_window
-from src.analysis.quota_pace import is_workday
 from src.analysis.timezones import resolve_timezone
 from src.numbers import ccost_amount
 
@@ -114,36 +113,32 @@ def restore_range_totals(view):
     return dict(view, series=series)
 
 
-def _calendar_details(period, window, end_ms, zone):
-    zone = resolve_timezone(zone)
+def _end_occurrence(period, end_ms, zone):
     if period == 'today':
-        end = datetime.fromtimestamp(end_ms // 1000, zone)
+        end = datetime.fromtimestamp(end_ms // 1000, resolve_timezone(zone))
         # A published endpoint in the repeated wall-clock interval needs a fold
         # hint even if the other occurrence isn't plotted yet.
         repeated = end.replace(fold=0).utcoffset() != end.replace(fold=1).utcoffset()
-        return (), end.fold + 1 if repeated else None
-    days = (map(date.fromisoformat, window.dates) if window.dates else
-            (datetime.fromtimestamp(start // 1000, zone).date() for start, _ in window.buckets))
-    return tuple(i for i, day in enumerate(days) if not is_workday(day, 'SE')), None
+        return end.fold + 1 if repeated else None
 
 
 def workday_overlay(view, calendar):
     if view is None or view['period'] == 'today' or calendar is None:
         return None
-    revision, overrides = calendar
+    revision, schedule = calendar
     zone = resolve_timezone(view['timezone_id'])
     dates = view.get('slot_dates') or (
         datetime.fromtimestamp(start // 1000, zone).date().isoformat() for start, _ in view['buckets'])
-    non_working = set(view['non_working_buckets'])
     days = []
-    for index, key in enumerate(dates):
+    for key in dates:
         day = date.fromisoformat(key)
-        if day in overrides:
-            status = 'included' if overrides[day] else 'excluded'
-        else:
-            status = 'non_working' if index in non_working else 'working'
-        days.append((key, status))
-    return dict(revision=revision, days=days)
+        reason = schedule.reason(day)
+        choice = schedule.overrides.get(day)
+        status = 'non_working' if reason else 'working'
+        if choice is not None and choice != (reason is None):
+            status = 'included' if choice else 'excluded'
+        days.append((key, status, reason, choice is not None))
+    return dict(revision=revision, days=days, calendar=schedule.calendar, calendars=schedule.calendars)
 
 
 def _ticks(peak):
@@ -216,7 +211,6 @@ def timeline_view(period, now_ms, zone, roster, index, *, first_covered_ms, gaps
     clips = (*elapsed[:-1], (elapsed[-1][0], now_ms + 1))
     acquiring = _overlap(pending, clips)
     initial = acquiring if initial_pending is None else _overlap(initial_pending, elapsed)
-    non_working, end_occurrence = _calendar_details(period, window, now_ms, zone)
     series = []
     for item in roster:
         month = months.get(item.key)
@@ -249,7 +243,7 @@ def timeline_view(period, now_ms, zone, roster, index, *, first_covered_ms, gaps
                              total=total, **authority))
     return record(period=period, timezone_id=zone, start_ms=window.start, end_ms=now_ms, buckets=window.buckets,
                   slot_dates=window.dates, future_buckets=window.future, partial_buckets=window.partial,
-                  non_working_buckets=non_working, end_occurrence=end_occurrence,
+                  end_occurrence=_end_occurrence(period, now_ms, zone),
                   pending_buckets=tuple(i for i, waiting in enumerate(acquiring) if waiting),
                   initial_pending_buckets=tuple(i for i, waiting in enumerate(initial) if waiting),
                   price_revision=price_revision, series=tuple(series))

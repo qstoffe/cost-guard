@@ -15,12 +15,12 @@ from .session_quota import source_scope
 
 class LiveRuntime:
     def __init__(self, factory, publish, on_failure=None, *, timeline_demand=None, archive=None, timezone_id='UTC',
-                 workday_overrides=None):
+                 workday_schedule=None):
         self.factory = factory
         self.publish = publish
         self.on_failure = on_failure
         self.timeline_demand = timeline_demand
-        self.workday_overrides = workday_overrides
+        self.workday_schedule = workday_schedule
         self.stopping = Event()
         self.thread = None
         self.failure = None
@@ -181,8 +181,7 @@ class LiveRuntime:
             error_code=driver.error.code.value if driver.error else None,
             source_health=record(**health.reachability()) if isinstance(health, SourceStatus) else None,
              view=project_live(frame, service.timezone_id, service.config.get("ccostDisplayUnit", "credits"),
-                  calendar_name=service.config.get("workdayCalendar", ""),
-                  workday_overrides=self.workday_overrides() if self.workday_overrides else None)
+                  schedule=self.workday_schedule() if self.workday_schedule else None)
                   if frame is not None else None))
         if frame is not None and driver.error is None and driver.observed_at_ms is not None:
             self.observed.set()

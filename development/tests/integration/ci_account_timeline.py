@@ -25,7 +25,8 @@ from development.tests.test_account_timeline import NOV_1, NOV_5, stamp
 from src.accounts.acquisition import AccountUpdate
 from development.tests.fixtures.session_snapshots import DAY as DAY_MS
 from src.analysis.account_timeline import PERIODS
-from src.application.account_timeline import timeline_view
+from src.application.account_timeline import timeline_view, workday_overlay
+from src.web.account_workdays import Schedule
 from src.domain import QuotaComponent, TokenUsage
 from src.sources.errors import SourceConcurrentChangeError
 from src.watch.account_timeline import ROOTS_PER_TURN
@@ -74,7 +75,8 @@ class ChartSource(SyntheticMonthSource):
 
 def replace_geometry(page, period, now, zone, width=20, *, sample=None):
     view = timeline_view(period, now, zone, (), None, first_covered_ms=None, gaps=()).to_json()
-    page.evaluate('''({period, zone, window, width, seed}) => {
+    overlay = workday_overlay(view, (0, Schedule('AUTO', 'SE', {})))
+    page.evaluate('''({period, zone, window, width, seed, workdays}) => {
         const chart = current.accountTimeline;
         clearTimeout(chart.timer);
         chart.generation++;
@@ -89,11 +91,12 @@ def replace_geometry(page, period, now, zone, width=20, *, sample=None):
             peak: sample.peak, ticks: sample.ticks, points: window.buckets.map(() => peak)}));
         const view = {period, timezone_id: zone, ...window, series, pending_buckets: []};
         chart.period = period;
-        chart.cache.set(period, {view});
+        chart.latestWorkdays = workdays;
+        chart.cache.set(period, {view, workdays});
         chart.inspect(null);
         chart.focusKey = null;
         chart.draw();
-    }''', dict(period=period, zone=zone, width=width, window=view, seed=sample))
+    }''', dict(period=period, zone=zone, width=width, window=view, seed=sample, workdays=overlay))
 
 
 def assert_geometry(plot, series_count):
@@ -444,6 +447,10 @@ def stress_plot(page, chart, screenshots, *, sample):
     replace_geometry(page, '30-days', stamp('2027-01-02T11:00:00+01:00'), 'Europe/Stockholm')
     assert bands.all_text_contents() == ['December', '2026', 'Jan', '2027']
     expect(chart.locator('.account-timeline-range')).to_have_text('Range: 2026-12-04 – 2027-01-02 11:00')
+    for index, name in [(20, 'Christmas Eve'), (27, "New Year's Eve")]:
+        expect(labels.nth(index).locator('.account-timeline-non-working')).to_be_visible()
+        plot.locator(f'[data-slot="{index}"]').hover()
+        expect(tip.locator('.account-timeline-tip-state')).to_have_text(f'{name} · Non-working day')
     replace_geometry(page, '7-days', stamp('2026-11-22T00:15:00+01:00'), 'Europe/Stockholm')
     expect(labels.first).to_have_text('16/11')
     expect(labels.last.locator('.account-timeline-non-working')).to_have_text('22')
@@ -453,7 +460,7 @@ def stress_plot(page, chart, screenshots, *, sample):
     plot.focus()
     page.keyboard.press('End')
     expect(tip.locator('strong')).to_have_text('2026-11-22 Sunday')
-    expect(status).to_contain_text('Swedish non-working day')
+    expect(status).to_contain_text('Weekend · Non-working day')
     assert_highlight(plot, 6)
     scroller.evaluate('el => el.scrollIntoView({block:"center"})')
     plot.locator('.account-timeline-target[data-slot="6"]').tap()
@@ -539,7 +546,8 @@ def chart_fixture(browser, root, source_setup=ChartSource, *, monthly=False):
 
     coordinator = WebWatchCoordinator(selection=selection, report_service=service, config=config,
         service_factory=workers, clock_ms=clock, record_observations=False)
-    host = WebHost(root, jobs=DispatchJobs(), live_factory=lambda: LiveAcquisition(coordinator))
+    with patch('src.web.account_workdays.local_calendar', return_value='SE'):
+        host = WebHost(root, jobs=DispatchJobs(), live_factory=lambda: LiveAcquisition(coordinator))
     host.dispatcher = DataDispatcher(host.jobs)
     host.live.timeline_demand = host.dispatcher.account_timeline_foreground
     host.start()
@@ -836,10 +844,28 @@ def check_workday_edits(page, chart, card, host):
     # $2.05 across 26 calendar days and 18 default workdays.
     expect(card.get_by_text('Remaining: $0.11/workday', exact=True)).to_be_visible(timeout=20_000)
     saturday.click()
-    expect(reason).to_have_text('Upcoming · Swedish non-working day')
+    expect(reason).to_have_text('Upcoming · Weekend · Non-working day')
     expect(red(6)).to_be_visible()
     assert not host.account_workdays.path.exists()
     edit.click()
+    calendar = chart.get_by_role('combobox', name='Calendar')
+    expect(calendar).to_have_value('AUTO')
+    total = chart.locator('.account-timeline-legend-value').filter(has_text='$1000.10')
+    expect(total).to_be_visible(timeout=20_000)
+    calendar.select_option('US')
+    expect(red(10)).to_be_visible()
+    expect(red(25)).to_be_visible()
+    plot.locator('[data-slot="25"]').hover()
+    expect(reason).to_have_text('Upcoming · Public holiday · Non-working day')
+    expect(card.get_by_text('Remaining: $0.13/workday', exact=True)).to_be_visible(timeout=20_000)
+    expect(card.get_by_text('Remaining: $0.08/day', exact=True)).to_be_visible()
+    expect(card.locator('.watch-quota-summary').filter(has_text='Monthly').locator('.watch-period-cost')).to_have_text('($7.95)')
+    expect(total).to_be_visible()
+    calendar.select_option('AUTO')
+    expect(card.get_by_text('Remaining: $0.11/workday', exact=True)).to_be_visible(timeout=20_000)
+    expect(red(6)).to_be_visible()
+    expect(red(10)).to_have_count(0)
+    expect(red(25)).to_have_count(0)
     friday.click()
     monday.tap()
     expect(count).to_be_visible()
