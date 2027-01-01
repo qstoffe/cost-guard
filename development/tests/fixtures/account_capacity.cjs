@@ -25,7 +25,7 @@ module.exports=(vm,context,sample,helpText)=>{
     vm.runInContext(`ReportView.setQuotaMode('remaining');ReportView.setUnit('${unit}',capacityPage.root);
       ReportView.syncUnits(capacityWatch.root)`,context);draw();
     const card=context.capacityPage.grid.children[0];
-    assert.match(helpText(context.capacityWatch.accounts.children[0].children[0].children[0]),/^Capacity:[\s\S]*Next reset:/);
+    assert.match(helpText(context.capacityWatch.accounts.children[0].children[0].children[0]),/^5H · .*remaining\nCapacity:[\s\S]*Next reset:[\s\S]*Weekly Mixed CASE · /);
     assert.equal(context.capacityWatch.accounts.querySelectorAll('h4').length,0);
     assert.equal(lines(card).length,2,'unknown primary keeps both semantic rows');
     const footer=card.children.find(n=>n.className==='watch-account-footer'),secondary=footer.children[0].children[0];

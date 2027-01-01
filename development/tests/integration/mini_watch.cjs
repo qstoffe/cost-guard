@@ -226,7 +226,7 @@ function setup() {
   assert.ok(!/Reset|Today|Provisional/.test(view.accounts.textContent));
   const blockedLine = view.accounts.children[1];
   assert.match(blockedLine.textContent, /Weekly · 100% used \(840\)/);
-  assert.equal(Number(blockedLine.children[1].value), 1);
+  assert.equal(Number(blockedLine.children[1].children[0].value), 1);
   const failedRefresh = structuredClone(input), failedAccount = failedRefresh.view.accounts.accounts[1];
   failedAccount.observation.availability = 'error';
   delete failedAccount.blocking_quota;
@@ -236,27 +236,24 @@ function setup() {
   assert.doesNotMatch(blockedLine.textContent, /Weekly/);
   const retained = view.accounts.children[0]; controller.update(input);
   assert.equal(view.accounts.children[0], retained, 'independent keyed DOM survives refresh');
-  const beforeSwitch = JSON.stringify(input), retainedBar = retained.children[1];
+  const beforeSwitch = JSON.stringify(input), retainedBar = retained.children[1].children[0];
   vm.runInContext('ReportView.setQuotaMode("remaining")', context); controller.settings();
   assert.match(retained.textContent, /91.6% remaining \(22912\)/);
   assert.match(blockedLine.textContent, /Weekly · 0% remaining/);
-  assert.equal(Number(blockedLine.children[1].value), 0);
+  assert.equal(Number(blockedLine.children[1].children[1].value), 0);
   assert.equal(retainedBar.value, '0.91648'); assert.match(retainedBar.attributes['aria-label'], /remaining/);
   for (const [index, line] of [...view.accounts.children].entries()) {
     const primary = input.view.accounts.accounts[index].primary;
     const capacity = primary.quota.display.capacity_amount;
-     const window = [1,2,4].includes(index) ? ' · Weekly' : '';
-     const summary = `Capacity: ${capacity === '?' ? 'N/A' : capacity}\nNext reset: ${primary.display.mini_reset}${window}`;
-     assert.equal(line.helpText.split('\n\n')[0], summary);
-     if (!primary.quota.ccost_pace) assert.equal(line.helpText, summary);
-    assert.doesNotMatch(line.helpText, /Unrounded|Guesstimate|estimate|Observed same-window|Provider-reported fraction|÷/);
+    const summary = `Capacity: ${capacity === '?' ? 'N/A' : capacity}\nNext reset: ${primary.display.mini_reset}`;
+    const help = helpText(line.children[0].children[0]);
+    assert.ok(help.includes(summary));
+    assert.doesNotMatch(help, /Unrounded|Guesstimate|estimate|Observed same-window|Provider-reported fraction|÷/);
   }
   assert.equal(retained.querySelectorAll('button').length,0,'subscription text owns help without a cue');
   assert.equal(retained.children[0].children[0].tabIndex,0);
-  assert.equal(helpText(retained.children[0].children[0]), retained.helpText);
-  assert.doesNotMatch(retained.helpText,/Last quota update|Source:|Availability:/);
-  assert.doesNotMatch(retained.helpText, /Period CCost unavailable/);
-  assert.equal(view.accounts.children[0], retained); assert.equal(retained.children[1], retainedBar);
+  assert.doesNotMatch(helpText(retained.children[0].children[0]),/Last quota update|Source:|Availability:|Period CCost unavailable/);
+  assert.equal(view.accounts.children[0], retained); assert.equal(retained.children[1].children[0], retainedBar);
   vm.runInContext('ReportView.setQuotaMode("used")', context); controller.settings();
   assert.match(retained.textContent, /8.4% used \(2088\)/);
   assert.equal(JSON.stringify(input), beforeSwitch, 'presentation never changes canonical source fields');
@@ -286,11 +283,11 @@ function setup() {
        vm.runInContext(`ReportView.setUnit('${unit}')`, context); controller.settings();
        const lines = unit === 'usd' ? usdLines : creditsLines;
        const amount = unit === 'usd' ? usd : capacity;
-       assert.equal(helpText(label), [`Capacity: ${amount === '?' ? 'N/A' : amount}\nNext reset: ${reset}`,
+       assert.equal(helpText(label), [`Monthly · 8.4% used\nCapacity: ${amount === '?' ? 'N/A' : amount}\nNext reset: ${reset}`,
          ...(lines.length ? [lines.join('\n')] : [])].join('\n\n'));
        assert.equal(view.accounts.children[0],retained);
        assert.equal(retained.children[0].children[0],label);
-       assert.equal(retained.children[1],retainedBar);
+       assert.equal(retained.children[1].children[0],retainedBar);
        assert.equal(Number(retainedBar.value),Number(scopedQuota.quota_display.used.fraction));
        assert.doesNotMatch(retained.textContent,/CCost Remaining|No workdays left/);
     }
@@ -344,20 +341,20 @@ function setup() {
   input.view.accounts.accounts = accountItems; controller.update(input);
    const primary = input.view.accounts.accounts[0].primary, savedCost = primary.cost;
    const savedQuota = primary.quota;
-   const beforePartialPricing = retained.helpText;
+   const beforePartialPricing = helpText(label);
   primary.estimated = true; primary.cost = {...savedCost,complete:false,display:{known_ccost:'?1814'},display_units:{credits:{known_ccost:'?1814'}}};
   primary.quota = {...savedQuota,display_units:{},display:{...savedQuota.display,ccost_brief:'Used CCost has partial attribution / pricing.\nUsed CCost has estimated attribution.'}};
   controller.update(input); assert.match(retained.textContent,/8.4% used \(2088\)/,'provider Used does not depend on partial OpenCode pricing');
-   assert.equal(retained.helpText, beforePartialPricing, 'attribution prose is not repeated in Mini help');
+   assert.equal(helpText(label), beforePartialPricing, 'attribution prose is not repeated in Mini help');
   assert.ok(!retained.textContent.includes('~'));
-  assert.equal(retained.children[1].value, primary.used_fraction);
+  assert.equal(retainedBar.value, primary.used_fraction);
   const quota = {...primary.quota}, saved = {...primary};
   // Exercise the supported legacy DTO fallback separately from computed variants.
   primary.quota = {...primary.quota, quota_display: undefined};
   for (const [fraction, exhausted] of [['0',false],['0.5',false],['0.99999',false],['1',true],[null,false]]) {
     primary.used_fraction = fraction; primary.exhausted = exhausted; controller.update(input);
     assert.equal(retained.children[1].hidden,fraction == null);
-    assert.equal(retained.children[1].className,exhausted ? 'mini-exhausted' : '');
+    if (fraction != null) assert.equal(retainedBar.style.color,exhausted ? 'var(--error)' : 'var(--watch-quota-fill)');
   }
   primary.quota.unlimited = true; controller.update(input);
   assert.equal(retained.children[1].hidden,true); assert.match(retained.textContent,/Unlimited/);
@@ -509,6 +506,9 @@ function setup() {
   lane.update(value);
   assert.equal(lane.observations.view.accounts.accounts[retainedIndex].primary.used_percent,before.primary.used_percent,'failed quota reads keep real percentages');
   assert.equal(lane.observations.view.accounts.accounts[retainedIndex].observation.availability,'unavailable','retention does not invent quota freshness');
+  value.view.accounts.accounts[retainedIndex].secondary = [{...before.primary, restricted:true}];
+  lane.update(value);
+  assert.equal(lane.observations.view.accounts.accounts[retainedIndex].secondary[0].restricted,true);
   now = start+599999; value.view = {...healthy.view,now_ms:healthy.view.now_ms+5,daily_state:'retrying',
     active_cards:healthy.view.active_cards.map(card=>({...card,observed_at_ms:card.observed_at_ms+2})),
     accounts:{...healthy.view.accounts,accounts:healthy.view.accounts.accounts.map(item=>

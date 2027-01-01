@@ -63,6 +63,45 @@ assert.deepEqual(watch.accounts.children.map(line=>line.helpText),context.compac
 const monthly=structuredClone(input.view.accounts.accounts[0]);
 const capacitySample=structuredClone(input.view.accounts.accounts[1]);
 assert.match(watch.accounts.children[1].textContent,/Weekly · 100% used \(840\)/);
+{
+  const original=input.view.accounts.accounts;
+  const slot=(label,used,cost,reset)=>({
+    used_fraction:used/100,display:{mini_reset:reset},
+    quota:{label,display:{ccost_used:cost,ccost_remaining:'0',capacity_amount:cost+' credits'},
+      quota_display:{
+        used:{fraction:used/100,percent:used+'%',mode:'used',exhausted:used===100},
+        remaining:{fraction:(100-used)/100,percent:(100-used)+'%',mode:'remaining',exhausted:used===100}
+      }}
+  });
+  const short=slot('5-hour',5,'12','soon'), month=slot('Monthly',50,'30','later'), model=slot('Model',50,'42','tonight');
+  const show=(primary,...secondary)=>{
+    input.view.accounts.accounts=[{...monthly,primary,secondary,blocking_quota:primary!==short}];
+    render();return watch.accounts.children[0];
+  };
+  const line=show(short,slot('Weekly',99,'79','Friday'),month,model);
+  const bars=()=>Array.from(line.children[1].children,b=>Number(b.value));
+  assert.match(line.textContent,/ · 5H · 5% used \(12\)/);
+  assert.deepEqual(bars(),[.99,.5,.5,.05]);
+  const legend=()=>helpText(line.children[0].children[0]);
+  const help=legend();
+  for(const entry of ['5H · 5% used\nCapacity: 12 credits\nNext reset: soon',
+    'Weekly · 99% used\nCapacity: 79 credits\nNext reset: Friday',
+    'Monthly · 50% used\nCapacity: 30 credits\nNext reset: later',
+    'Model · 50% used\nCapacity: 42 credits\nNext reset: tonight']) assert.ok(help.includes(entry),help);
+  assert.equal(show(slot('Weekly',100,'80','Friday'),short,month,model),line);
+  assert.match(line.textContent,/Weekly · 100% used \(80\)/);
+  assert.equal(line.children[1].children[0].style.color,'var(--error)');
+  vm.runInContext('ReportView.setQuotaMode("remaining");ReportView.syncUnits(parent)',context);
+  assert.deepEqual(bars(),[.95,.5,.5,0]);
+  assert.equal(line.className,'mini-exhausted');
+  assert.match(legend(),/Weekly · 0% remaining/);
+  vm.runInContext('ReportView.setQuotaMode("used")',context);
+  show(short,slot('Weekly',0,'0','next week'));
+  assert.deepEqual(bars(),[.05,0]);
+  assert.match(line.textContent,/5H · 5% used \(12\)/);
+  assert.match(legend(),/Weekly · 0% used/);
+  input.view.accounts.accounts=original;render();
+}
 for(const fixture of input.quota_cases||[]) {
   input.view.accounts.accounts=[{...monthly,primary:fixture.value,secondary:[],
     observation:{...monthly.observation,id:'case-'+fixture.name}}];
@@ -70,7 +109,7 @@ for(const fixture of input.quota_cases||[]) {
   const line=watch.accounts.children[0],bar=line.children[1];
   const capacity=fixture.value.quota.display.capacity_amount;
   const summary=`Capacity: ${capacity==='?'?'N/A':capacity}\nNext reset: ${fixture.value.display.mini_reset}`;
-  const help=helpText(line.children[0].children[0]);
+  const help=helpText(line.children[0].children[0]).split('\n').slice(1).join('\n');
   assert.equal(help.split('\n\n')[0],summary);
   if (!fixture.value.quota.ccost_pace) assert.equal(help,summary);
   assert.equal(bar.hidden,fixture.value.used_fraction==null||fixture.value.quota.unlimited);
@@ -81,7 +120,7 @@ for(const fixture of input.quota_cases||[]) {
   const shown=fixture.value.quota.quota_display.remaining;
   if(shown.mode==='remaining') {
     assert.match(line.textContent,/remaining/);
-    assert.equal(Number(bar.value),Number(shown.fraction));
+    if(!bar.hidden) assert.equal(Number(bar.children[0].value),Number(shown.fraction));
   }
   vm.runInContext('ReportView.setQuotaMode("used");ReportView.setUnit("credits",parent)',context);
 }

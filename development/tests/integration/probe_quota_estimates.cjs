@@ -15,7 +15,7 @@ module.exports = async ({evaluate,until,command,sessionId,pipSession,checks,fixt
         await route(section);
         const data = await evaluate(`(() => {const root=document.querySelector('.watch-subscription');return {
           text:root.textContent,mini:miniWatch.view.accounts.children[0].textContent,
-          help:miniWatch.view.accounts.children[0].helpText,raw:JSON.stringify(liveValue.view.accounts),
+          help:miniWatch.view.accounts.children[0].helpText.find(q=>q.text.startsWith('Monthly ·')).text,raw:JSON.stringify(liveValue.view.accounts),
           streams:probeStreams,reports:probeReports,bars:[...root.querySelectorAll('progress')].map(b=>b.value)};})()`);
         assert.ok(data.text.includes(`Monthly · ${mode==='used'?'10%':'90%'} ${mode} (${amount})`));
         assert.ok(data.mini.includes(`${mode} (${amount})`));
@@ -23,7 +23,7 @@ module.exports = async ({evaluate,until,command,sessionId,pipSession,checks,fixt
         assert.ok(data.text.includes(`5-hour Capacity: ~${unit==='usd'?'$6.00':'600'}`));
         assert.ok(data.text.includes(`Remaining: ${unit==='usd'?'$6.00':'600'}/day`));
         assert.ok(data.text.includes(`Remaining: ${unit==='usd'?'$18.00':'1800'}/workday`));
-        assert.ok(data.help.startsWith(`Capacity: ~${unit==='usd'?'$61.30':'6130 Credits'}\nNext reset: `));
+        assert.ok(data.help.includes(`Capacity: ~${unit==='usd'?'$61.30':'6130 Credits'}\nNext reset: `));
         assert.equal(data.help.split('\n\n')[1],`CCost Remaining/day: ${unit==='usd'?'$6.00':'600'}\nCCost Remaining/workday: ${unit==='usd'?'$18.00':'1800'}`);
         assert.doesNotMatch(data.help,/Unrounded|estimate|Provider-reported fraction used|Observed same-window|Guesstimate|÷/i);
         assert.match(data.help.split('\n\n')[0],/\nNext reset: in [^\n]+ · \d{2}:\d{2} [^\n]+$/);
@@ -102,17 +102,17 @@ module.exports = async ({evaluate,until,command,sessionId,pipSession,checks,fixt
     n.scrollIntoView();const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
   await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[touch]},pipSession);
   await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]},pipSession);
-  await until(`miniWatch.window.document.querySelector('[role=tooltip]')?.textContent.startsWith('Capacity: ~$65.30\\nNext reset: ')`);
-  assert.match(await evaluate(`miniWatch.window.document.querySelector('[role=tooltip]').textContent`),/^Capacity: ~\$65.30\nNext reset: /);
+  await until(`miniWatch.window.document.querySelector('[role=tooltip]')?.textContent.includes('Capacity: ~$65.30\\nNext reset: ')`);
+  assert.match(await evaluate(`miniWatch.window.document.querySelector('[role=tooltip]').textContent`),/Monthly · .*\nCapacity: ~\$65.30\nNext reset: /);
   await evaluate(`window.quotaMiniTarget=miniWatch.view.accounts.children[0].children[0].children[0]`);
   await change('ccost-unit','credits');
   await until(`miniWatch.window.document.querySelector('[role=tooltip]')?.matches(':popover-open') &&
-    miniWatch.window.document.querySelector('[role=tooltip]').textContent.startsWith('Capacity: ~6530 Credits\\nNext reset: ')`);
+    miniWatch.window.document.querySelector('[role=tooltip]').textContent.includes('Capacity: ~6530 Credits\\nNext reset: ')`);
   await fixture('quota-estimates');
-  await until(`miniWatch.window.document.querySelector('[role=tooltip]')?.textContent.startsWith('Capacity: ~6130 Credits\\nNext reset: ')`);
+  await until(`miniWatch.window.document.querySelector('[role=tooltip]')?.textContent.includes('Capacity: ~6130 Credits\\nNext reset: ')`);
   assert.equal(await evaluate(`quotaMiniTarget===miniWatch.view.accounts.children[0].children[0].children[0]`),true);
   assert.equal(await evaluate(`miniWatch.window.document.querySelectorAll('[role=tooltip]').length`),1);
-  assert.match(await evaluate(`miniWatch.window.document.querySelector('[role=tooltip]').textContent`),/^Capacity: ~6130 Credits\nNext reset: /);
+  assert.match(await evaluate(`miniWatch.window.document.querySelector('[role=tooltip]').textContent`),/Monthly · .*\nCapacity: ~6130 Credits\nNext reset: /);
   await change('web-theme','default');await change('ccost-unit','credits');
   checks.push('Estimate rounding: Accounts/Watch/open Mini, primary/secondary/monthly/independent pace, Classic/Web light/dark × Used/Remaining × Credits/USD; raw source, native fractions and fetch counts unchanged. Actual keyboard, delayed hover, touch, Escape and same-target Live/raw-help refresh verified.');
 };

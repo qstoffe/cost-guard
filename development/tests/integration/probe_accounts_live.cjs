@@ -75,7 +75,7 @@ async function main() {
     await until(`typeof current !== 'undefined' && csrf && liveConnection`);
     let reportCount = await evaluate('probeReports');
     await navigate('accounts');
-    assert.equal(await evaluate(`document.getElementById('result').textContent`), 'Loading accounts…');
+    assert.equal(await evaluate(`document.getElementById('result').textContent`), 'Loading…');
     assert.equal(await evaluate(`[...views.values()].some(state=>Boolean(state.watch))`), false, 'Accounts starts without a Watch view');
     checks.push('Initial Accounts is pending, not empty; no Watch DOM or new report');
     await fixture('running');

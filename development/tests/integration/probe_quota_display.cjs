@@ -56,11 +56,11 @@ module.exports = async ({evaluate,until,command,sessionId,pipSession,checks,layo
         pageOverflow:(() => {document.getElementById('result').replaceChildren(quotaAccounts);return document.documentElement.scrollWidth>innerWidth;})(),
         miniWidth:w.innerWidth,
         miniOverflow:d.documentElement.scrollWidth>w.innerWidth,mini:miniWatch.view.accounts.children[0].textContent,
-        description:miniWatch.view.accounts.children[0].helpText,
+        description:miniWatch.view.accounts.children[0].helpText[0].text,
         accessible:[...quotaAccounts.querySelectorAll('progress')].every(bar=>bar.getAttribute('aria-label')&&bar.getAttribute('aria-valuetext'))};})()`);
       assert.equal(layout.pageOverflow,false); assert.equal(layout.watchOverflow,false);
       assert.equal(layout.miniOverflow,false); assert.equal(layout.accessible,true);
-       assert.match(layout.description.split('\n\n')[0],/^Capacity: [^\n]+\nNext reset: [^\n]+$/);
+       assert.match(layout.description.split('\n\n')[0],/^Monthly · .*\nCapacity: [^\n]+\nNext reset: [^\n]+$/);
       layouts.push({case:'quota-remaining',scheme,width,scale,...layout});
     }
   }
@@ -92,7 +92,7 @@ module.exports = async ({evaluate,until,command,sessionId,pipSession,checks,layo
          labels:[...card.querySelectorAll('.watch-quota-summary')].map(n=>n.textContent),
          capacities:[...card.querySelectorAll('.watch-quota-capacity')].map(n=>n.textContent),
          bars:[...card.querySelectorAll('progress')].map(n=>n.value),
-         mini:miniWatch.view.accounts.children[0].textContent,help:miniWatch.view.accounts.children[0].helpText,
+         mini:miniWatch.view.accounts.children[0].textContent,help:miniWatch.view.accounts.children[0].helpText.find(q=>q.text.startsWith('Monthly ·')).text,
          local:liveValue.view.accounts.accounts[0].primary.cost.known_ccost,
          today:liveValue.view.daily_usage.total.known_ccost,
          raw:JSON.stringify(liveValue.view.accounts),streams:probeStreams,reports:probeReports};})()`);
@@ -100,7 +100,7 @@ module.exports = async ({evaluate,until,command,sessionId,pipSession,checks,layo
        assert.equal(rendered.capacities[0],`Monthly Capacity: ${capacity}`);
        assert.deepEqual(rendered.bars,mode==='used'?[.3,.3]:[.7,.7]);
        assert.ok(rendered.mini.includes(`${percent} ${mode} (${amount})`));
-        assert.ok(rendered.help.startsWith(`Capacity: ${capacity}${unit==='credits'?' Credits':''}\nNext reset: `));
+        assert.ok(rendered.help.includes(`Capacity: ${capacity}${unit==='credits'?' Credits':''}\nNext reset: `));
        assert.equal(rendered.local,'450');assert.equal(rendered.today,'34');
        assert.equal(rendered.raw,authoritative.raw);assert.equal(rendered.streams,authoritative.streams);
        assert.equal(rendered.reports,authoritative.reports);
@@ -140,7 +140,7 @@ module.exports = async ({evaluate,until,command,sessionId,pipSession,checks,layo
    await until(`document.querySelector('.watch-quota-summary')?.textContent==='5-hour · 10% used (100)'`);
     assert.equal(await evaluate(`document.querySelector('.watch-quota-capacity').textContent`),'5-hour Capacity: ~1000');
      assert.equal(await evaluate(`document.querySelector('.watch-monthly-capacity').textContent`),'Monthly Capacity: ~140000');
-    assert.match(await evaluate(`miniWatch.view.accounts.children[0].helpText`),/Capacity: ~1000/);
+    assert.match(await evaluate(`miniWatch.view.accounts.children[0].helpText[0].text`),/Capacity: ~1000/);
    await change('quota-display','remaining');
    assert.match(await evaluate(`miniWatch.view.accounts.children[0].textContent`),/90% remaining \(900\)/);
    await change('ccost-unit','usd');
