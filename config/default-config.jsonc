@@ -77,8 +77,10 @@
     "authJsonPath": null
   },
 
-  // Workday calendar. "SE" excludes weekends and Swedish public holidays.
-  // Use an empty value to exclude weekends only.
+  // Reports use Swedish public holidays by default. Accounts detects the
+  // local region unless user-config.jsonc specifies SE, US or "" (weekends
+  // only). Edit workdays takes precedence there, including Automatic.
+  // Sweden in Accounts also excludes Christmas Eve and New Year's Eve.
   "workdayCalendar": "SE",
 
   // Maximum age in hours of locally fetched GitHub pricing/model metadata before

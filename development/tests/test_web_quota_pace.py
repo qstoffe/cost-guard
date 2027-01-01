@@ -1,13 +1,14 @@
 """Reference-only Web remaining pace; native calendar and CLI values stay intact."""
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal as D
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from development.tests.fixtures.account_views import account_report, NOW
-from src.analysis.quota_pace import QuotaPace, quota_pace
+from src.analysis.quota_pace import QuotaPace, customize_workday_pace, quota_pace
 from src.analysis.valuation import ComparisonCost
 from src.application.display import with_display
 from src.application.live_projection import watch_accounts
@@ -19,6 +20,50 @@ from src.web.account_workdays import AccountWorkdays
 
 
 class WebQuotaPaceTests(unittest.TestCase):
+    def test_calendar_precedence_survives_reopen(self):
+        eve = date(2026, 12, 24)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / 'config'
+            config.mkdir()
+            (config / 'default-config.jsonc').write_text('{"workdayCalendar":"SE"}')
+            for region, expected in [('SE', 'SE'), ('US', 'US'), ('ZZ', 'NONE')]:
+                with patch('src.analysis.work_calendar._home_region', return_value=region):
+                    schedule = AccountWorkdays(root).current[1]
+                    self.assertEqual(('AUTO', expected), (schedule.calendar, schedule.automatic))
+                    self.assertEqual(region != 'SE', schedule.is_workday(eve))
+            with patch('src.analysis.work_calendar._home_region', return_value='US'):
+                user = config / 'user-config.jsonc'
+                user.write_text('{"workdayCalendar":""}')
+                self.assertEqual('NONE', AccountWorkdays(root).current[1].calendar)
+                user.write_text('{"workdayCalendar":"SE"}')
+                self.assertFalse(AccountWorkdays(root).current[1].is_workday(eve))
+                AccountWorkdays(root).write({'calendar': 'AUTO'}, allowed=lambda: True)
+                self.assertTrue(AccountWorkdays(root).current[1].is_workday(eve))
+
+    @patch('src.web.account_workdays.local_calendar', return_value='SE')
+    def test_december_pace_and_legacy_exclusion_across_calendars(self, _region):
+        reset = int(datetime.fromisoformat('2027-01-01T00:00:00+00:00').timestamp() * 1000)
+        quota = QuotaComponent('Monthly', 'fixed', remaining=D(1200), reset_at_ms=reset)
+        original = quota_pace(quota, now_ms=reset - 9 * 86400000, timezone_id='UTC', workday_calendar='')
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'config').mkdir()
+            store = AccountWorkdays(root)
+            store.path.write_text('{"2026-12-24":false}')
+            reset_dates = {'from': '2026-12-23', 'through': '2026-12-31'}
+            for edit, count, rate in [
+                (None, 4, 300), ({'calendar': 'US'}, 5, 240), (reset_dates, 6, 200),
+                ({'calendar': 'SE'}, 4, 300), ({'date': '2026-12-24', 'working': True}, 5, 240),
+                (reset_dates, 4, 300),
+            ]:
+                if edit:
+                    store.write(edit, allowed=lambda: True)
+                schedule = AccountWorkdays(root).current[1]
+                pace = customize_workday_pace(original, quota, schedule)
+                self.assertEqual((9, D(1200)/9, count, rate, 1200),
+                                 (pace.days, pace.per_day, pace.workdays, pace.per_workday, quota.remaining))
+
     def test_persisted_edits_respect_each_monthly_reset_and_local_today(self):
         # Already Friday in Stockholm. One quota expires before the edited weekend.
         now = int(datetime.fromisoformat('2026-10-29T23:15:00+00:00').timestamp() * 1000)
@@ -42,9 +87,9 @@ class WebQuotaPaceTests(unittest.TestCase):
                 preferences.write(dict(date=day, working=working), allowed=lambda: True)
             fresh = AccountWorkdays(root)
             wire = with_display(watch_accounts(replace(report, accounts=tuple(accounts)), now,
-                calendar_name='SE', overrides=fresh.current[1]), now_ms=now).to_json()
+                schedule=fresh.current[1]), now_ms=now).to_json()
             fresh.write({'from': '2026-10-01', 'through': '2026-10-31'}, allowed=lambda: True)
-            self.assertEqual({'2026-11-01': True}, {d.isoformat(): v for d, v in AccountWorkdays(root).current[1].items()})
+            self.assertEqual({date(2026, 11, 1): True}, AccountWorkdays(root).current[1].overrides)
 
         for account, days, workdays, daily, working in zip(
                 wire['accounts'], (1, 3), (0, 2), ('90', '30'), (None, '45'), strict=True):

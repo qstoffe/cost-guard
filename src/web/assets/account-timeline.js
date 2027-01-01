@@ -8,12 +8,16 @@ const AccountTimelineView = (() => {
   const labelBaseline = 214, weekdayLineHeight = 14, shadeTop = 4;
   const {DATE, TIME} = ReportView.DateTimeMode;
   const workdayReason = {
-    non_working: 'Swedish non-working day',
+    non_working: 'Non-working day',
     excluded: 'Manually excluded workday',
     included: 'Manually included workday'
   };
-  const toggledWorkday = {working: 'excluded', excluded: 'working', non_working: 'included', included: 'non_working'};
   const manualWorkday = status => status === 'excluded' || status === 'included';
+  function editedWorkday(status, working) {
+    const defaultWorking = status === 'working' || status === 'excluded';
+    if (working === undefined || working === defaultWorking) return defaultWorking ? 'working' : 'non_working';
+    return working ? 'included' : 'excluded';
+  }
   const shown = item => ReportView.display({
     display: {amount: item.display.credits},
     display_units: {usd: {amount: item.display.usd}}
@@ -174,7 +178,7 @@ const AccountTimelineView = (() => {
       this.selected = new Map();
       this.colors = new Map();
       this.generation = 0;
-      this.workdayUpdates = new Map();
+      this.workdayUpdates = new Set();
       this.workdayWrites = Promise.resolve();
       this.editingWorkdays = false;
       this.readFailed = false;
@@ -263,6 +267,13 @@ const AccountTimelineView = (() => {
       this.editWorkdays = e('button', 'Edit workdays');
       this.editWorkdays.type = 'button';
       this.editWorkdays.addEventListener('click', () => this.setWorkdayEdit(!this.editingWorkdays));
+      this.calendarField = e('label', 'Calendar', 'account-timeline-calendar');
+      this.calendarSelect = e('select');
+      this.calendarSelect.addEventListener('change', () => {
+        if (!this.calendarField.hidden && !this.workdayTools.hidden)
+          this.writeWorkdays({calendar: this.calendarSelect.value});
+      });
+      this.calendarField.append(this.calendarSelect);
       this.resetWorkdays = e('button', 'Reset shown days');
       this.resetWorkdays.type = 'button';
       this.resetWorkdays.addEventListener('click', () => this.resetWorkdayRange());
@@ -270,7 +281,7 @@ const AccountTimelineView = (() => {
       this.workdayCount.setAttribute('aria-live', 'polite');
       this.workdayError = e('span', undefined, 'account-timeline-workday-error');
       this.workdayError.setAttribute('role', 'alert');
-      this.workdayTools.append(this.editWorkdays, this.workdayCount, this.resetWorkdays, this.workdayError);
+      this.workdayTools.append(this.editWorkdays, this.calendarField, this.workdayCount, this.resetWorkdays, this.workdayError);
       header.append(title, this.chooser, filters, this.panel, this.workdayTools);
       this.root.append(header, graph);
       this.panel.addEventListener('toggle', () => this.positionOverlays());
@@ -323,6 +334,7 @@ const AccountTimelineView = (() => {
       this.selectionRead = null;
       this.initial = scope != null;
       this.cache.clear();
+      this.latestWorkdays = null;
       this.priceRevision = undefined;
       this.legendFor([]);
       // IDs include the source-qualified account identity; keep choices for still
@@ -339,6 +351,7 @@ const AccountTimelineView = (() => {
     invalidate() {
       this.selected.clear();
       this.colors.clear();
+      this.workdayUpdates.clear();
       this.setScope(null);
       this.active(false);
     }
@@ -460,8 +473,12 @@ const AccountTimelineView = (() => {
         const activityChanged = this.working !== (value.acquiring === true);
         this.working = value.acquiring === true;
         const workdays = value.workdays;
-        for (const [day] of workdays?.days ?? []) {
-          if (this.workdayUpdates.get(day)?.revision <= workdays.revision) this.workdayUpdates.delete(day);
+        const staleCalendar = workdays && workdays.revision < this.latestWorkdays?.revision;
+        if (workdays && !staleCalendar) {
+          this.latestWorkdays = workdays;
+          for (const update of this.workdayUpdates) {
+            if (update.revision <= workdays.revision) this.workdayUpdates.delete(update);
+          }
         }
         if (value.view) {
           this.initial = !!value.view.initial_pending_buckets?.length;
@@ -488,7 +505,7 @@ const AccountTimelineView = (() => {
           }
         } else {
           const cached = this.cache.get(period);
-          const calendarChanged = cached && cached.workdays?.revision !== workdays?.revision;
+          const calendarChanged = cached && !staleCalendar && cached.workdays?.revision !== workdays?.revision;
           if (calendarChanged) cached.workdays = workdays;
           if (calendarChanged || activityChanged || terminalChanged || recovered) this.draw();
         }
@@ -514,40 +531,78 @@ const AccountTimelineView = (() => {
     toggleWorkday(index) {
       const day = this.workdayDates[index];
       if (!day) return;
-      const status = toggledWorkday[this.workdayStates[index]];
-      this.writeWorkdays({date: day, working: status === 'working' || status === 'included'}, [[day, status]]);
+      const status = this.workdayStates[index];
+      this.writeWorkdays({date: day, working: status === 'non_working' || status === 'excluded'});
       this.choose(index, false, false);
     }
 
     resetWorkdayRange() {
       if (!this.workdayDates.length) return;
-      const defaults = [];
-      this.workdayStates.forEach((status, index) => {
-        if (manualWorkday(status)) defaults.push([this.workdayDates[index], toggledWorkday[status]]);
-      });
-      this.writeWorkdays({from: this.workdayDates[0], through: this.workdayDates.at(-1)}, defaults);
+      this.writeWorkdays({from: this.workdayDates[0], through: this.workdayDates.at(-1)});
     }
 
-    writeWorkdays(payload, changes) {
-      const updates = changes.map(([day, status]) => [day, {status}]);
-      updates.forEach(([day, entry]) => this.workdayUpdates.set(day, entry));
+    writeWorkdays(payload) {
+      const update = {payload};
+      this.workdayUpdates.add(update);
       ReportView.text(this.workdayError, '');
       this.draw();
       this.workdayWrites = this.workdayWrites.then(async () => {
+        if (!this.workdayUpdates.has(update)) return;
         try {
-          const {revision} = await this.api('/api/accounts/workdays', payload);
-          updates.forEach(([, entry]) => { entry.revision = revision; });
+          update.revision = (await this.api('/api/accounts/workdays', payload)).revision;
         } catch {
-          for (const [day, entry] of updates) {
-            if (this.workdayUpdates.get(day) === entry) this.workdayUpdates.delete(day);
-          }
-          ReportView.text(this.workdayError, 'Could not confirm the workday change.');
+          if (!this.workdayUpdates.delete(update)) return;
+          const superseded = payload.calendar && [...this.workdayUpdates].some(change =>
+            change.payload.calendar && change.revision === undefined);
+          if (!superseded)
+            ReportView.text(this.workdayError, 'Could not confirm the workday change.');
           this.draw();
         } finally {
           if (this.pending) this.cachePending = true;
           else this.schedule(0);
         }
+        // A cache event can deliver the new overlay before the POST returns.
+        if (update.revision <= this.latestWorkdays?.revision && this.workdayUpdates.delete(update)) this.draw();
       });
+    }
+
+    drawWorkdays(overlay) {
+      const changes = [...this.workdayUpdates].reverse().map(update => update.payload);
+      const pendingCalendar = changes.find(change => change.calendar)?.calendar;
+      const {calendars, calendar, revision} = this.latestWorkdays ?? overlay ?? {};
+      this.workdayTools.hidden = !overlay?.days.length;
+      this.calendarField.hidden = !this.editingWorkdays || !calendars;
+      if (!this.calendarField.hidden) {
+        const options = JSON.stringify(calendars);
+        if (this.calendarOptions !== options) {
+          this.calendarSelect.replaceChildren(...Object.entries(calendars).map(([code, name]) => {
+            const option = e('option', name);
+            option.value = code;
+            return option;
+          }));
+          this.calendarOptions = options;
+        }
+        const selected = pendingCalendar ?? calendar;
+        if (this.calendarSelect.value !== selected) this.calendarSelect.value = selected;
+      }
+
+      // Calendar defaults belong to one revision. Keep the chart and selector
+      // stable, but don't paint or toggle old dates while a new overlay is due.
+      const days = overlay && !pendingCalendar && overlay.revision === revision ? overlay.days : [];
+      this.workdayDates = days.map(([day]) => day);
+      this.workdayReasons = days.map(([, , reason]) => reason);
+      let canReset = false;
+      this.workdayStates = days.map(([day, status, , saved]) => {
+        const change = changes.find(item => item.date === day || item.from && item.from <= day && day <= item.through);
+        if (change) status = editedWorkday(status, change.working);
+        canReset ||= manualWorkday(status) || !change && saved;
+        return status;
+      });
+      const excluded = this.workdayStates.filter(status => status === 'excluded').length;
+      this.resetWorkdays.hidden = !this.editingWorkdays || !canReset;
+      ReportView.text(this.editWorkdays, this.editingWorkdays ? 'Done' : 'Edit workdays');
+      ReportView.text(this.workdayCount, excluded ? `${excluded} manually excluded workday${excluded === 1 ? '' : 's'}` : '');
+      this.plot.classList.toggle('editing-workdays', this.editingWorkdays && !!days.length);
     }
 
     legendFor(series) {
@@ -649,18 +704,7 @@ const AccountTimelineView = (() => {
       this.shown = cached?.shown;
       this.partial = new Set(view?.partial_buckets);
       this.future = new Set(view?.future_buckets);
-      const workdays = cached?.workdays?.days ?? [];
-      const nonWorking = new Set(view?.non_working_buckets);
-      this.workdayDates = workdays.map(([day]) => day);
-      this.workdayStates = workdays.length
-        ? workdays.map(([day, status]) => this.workdayUpdates.get(day)?.status ?? status)
-        : view?.buckets.map((_, index) => nonWorking.has(index) ? 'non_working' : 'working') ?? [];
-      const excluded = this.workdayStates.filter(status => status === 'excluded').length;
-      this.workdayTools.hidden = !workdays.length;
-      this.resetWorkdays.hidden = !this.editingWorkdays || !this.workdayStates.some(manualWorkday);
-      ReportView.text(this.editWorkdays, this.editingWorkdays ? 'Done' : 'Edit workdays');
-      ReportView.text(this.workdayCount, excluded ? `${excluded} manually excluded workday${excluded === 1 ? '' : 's'}` : '');
-      this.plot.classList.toggle('editing-workdays', this.editingWorkdays);
+      this.drawWorkdays(cached?.workdays);
       const scale = visibleScale(this.series.filter(item => item.points.some(point => point !== null)));
       const unselected = roster.length && !selectedSeries.length;
       const loading = !view && !unselected && this.initial && this.visible;
@@ -674,7 +718,7 @@ const AccountTimelineView = (() => {
       this.plot.setAttribute('tabindex', this.frame.hidden ? '-1' : '0');
       const nativeMonth = this.series.some(item => item.provider_monthly_total);
       this.plot.setAttribute('aria-label', (nativeMonth ? 'Observed OpenCode daily CCost.' : 'Usage by time.') +
-         (this.editingWorkdays ? ' Use Left and Right arrows to select a date and Enter or Space to toggle it.' :
+         (this.editingWorkdays && this.workdayDates.length ? ' Use Left and Right arrows to select a date and Enter or Space to toggle it.' :
            ' Use Left and Right arrows for bucket values.'));
       if (this.frame.hidden) return this.inspect(null);
 
@@ -819,7 +863,9 @@ const AccountTimelineView = (() => {
       } else if (!this.layout.hourly && slot.day !== 'N/A') {
         heading += ` ${ReportView.calendarCaption(slot.day, 'weekday')}`;
       }
-      const state = [future && 'Upcoming', workdayReason[this.workdayStates[index]]].filter(Boolean).join(' · ');
+      const status = this.workdayStates[index];
+      const reason = status === 'non_working' && this.workdayReasons[index];
+      const state = [future && 'Upcoming', reason, workdayReason[status]].filter(Boolean).join(' · ');
       const values = [], rows = [];
       for (const item of this.series) {
         const point = item.points[index];

@@ -34,14 +34,10 @@ def _last_quota_day(reset_at_ms):
     return datetime.fromtimestamp((reset_at_ms - 1) / 1000, timezone.utc).date()
 
 
-def customize_workday_pace(pace, component, calendar_name, overrides):
-    """Apply sparse date changes to an already projected quota interval."""
+def customize_workday_pace(pace, component, schedule):
+    """Recount the original quota interval using the account's effective schedule."""
     last = _last_quota_day(component.reset_at_ms)
-    first = last - timedelta(days=pace.days - 1)
-    workdays = pace.workdays + sum(
-        working - is_workday(day, calendar_name)
-        for day, working in overrides.items() if first <= day <= last
-    )
+    workdays = sum(schedule.is_workday(last - timedelta(days=offset)) for offset in range(pace.days))
     if workdays == pace.workdays:
         return pace
     return replace(pace, workdays=workdays, per_workday=component.remaining / workdays if workdays else None)

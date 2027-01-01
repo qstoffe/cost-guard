@@ -17,7 +17,8 @@ from development.tests.fixtures.session_snapshots import DAY as DAY_MS
 from src.analysis.account_timeline import PERIODS, timeline_window
 from src.analysis.account_timeline_cost import TimelineValuation
 from src.analysis.period_ccost import PeriodCCostIndex
-from src.application.account_timeline import account_roster, timeline_view
+from src.application.account_timeline import account_roster, timeline_view, workday_overlay
+from src.web.account_workdays import Schedule
 from src.application.session_quota import source_scope
 from src.domain import ModelPricing, ModelRef, PricingTier, QuotaComponent, TokenUsage
 from src.pricing.catalog import PricingCatalog
@@ -331,10 +332,10 @@ class TimelineProjectionTests(unittest.TestCase):
     def test_non_working_days_follow_displayed_swedish_dates_in_all_daily_windows(self):
         cases = (
             ('7-days', '2027-01-02T00:30:00+01:00',
-             ('2026-12-27', '2027-01-01', '2027-01-02')),
+             ('2026-12-27', '2026-12-31', '2027-01-01', '2027-01-02')),
             ('30-days', '2027-01-02T00:30:00+01:00',
              ('2026-12-05', '2026-12-06', '2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20',
-              '2026-12-25', '2026-12-26', '2026-12-27', '2027-01-01', '2027-01-02')),
+              '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27', '2026-12-31', '2027-01-01', '2027-01-02')),
             ('month', '2026-04-01T12:00:00+02:00',
              ('2026-04-03', '2026-04-04', '2026-04-05', '2026-04-06', '2026-04-11', '2026-04-12',
               '2026-04-18', '2026-04-19', '2026-04-25', '2026-04-26')),
@@ -343,10 +344,19 @@ class TimelineProjectionTests(unittest.TestCase):
             with self.subTest(period=period):
                 zone = 'Europe/Stockholm'
                 view = timeline_view(period, stamp(end), zone, (), None, first_covered_ms=None, gaps=()).to_json()
-                offset = datetime.fromisoformat(end).tzinfo  # these fixtures have constant offsets across the ticks
-                dates = view['slot_dates'] or [datetime.fromtimestamp(start / 1000, offset).date().isoformat()
-                                              for start, _ in view['buckets']]
-                self.assertEqual(expected, tuple(dates[i] for i in view['non_working_buckets']))
+                days = workday_overlay(view, (0, Schedule('AUTO', 'SE', {})))['days']
+                self.assertEqual(expected, tuple(day for day, state, *_ in days if state == 'non_working'))
+
+    def test_cached_month_uses_current_calendar_instead_of_old_markings(self):
+        view = timeline_view('month', stamp('2027-12-22T12:00:00+00:00'), 'UTC', (), None,
+                             first_covered_ms=None, gaps=()).to_json()
+        view['non_working_buckets'] = [22]
+        days = workday_overlay(view, (0, Schedule('SE', 'US', {})))['days']
+        self.assertEqual(('2027-12-23', 'working', None, False), days[22])
+        self.assertEqual(('2027-12-24', 'non_working', 'Christmas Eve', False), days[23])
+        self.assertEqual(('2027-12-31', 'non_working', "New Year's Eve", False), days[30])
+        us = workday_overlay(view, (1, Schedule('US', 'US', {})))['days']
+        self.assertEqual('Public holiday', us[23][2])  # Saturday Christmas observed on Friday
 
     def test_hourly_range_disambiguates_repeated_endpoint_without_marking_ticks(self):
         for end, occurrence in (('2026-10-25T02:25:00+02:00', 1), ('2026-10-25T02:25:00+01:00', 2),
@@ -355,7 +365,7 @@ class TimelineProjectionTests(unittest.TestCase):
                 view = timeline_view('today', stamp(end), 'Europe/Stockholm', (), None,
                                      first_covered_ms=None, gaps=()).to_json()
                 self.assertEqual(occurrence, view['end_occurrence'])
-                self.assertEqual([], view['non_working_buckets'])
+                self.assertIsNone(workday_overlay(view, (0, Schedule('SE', 'SE', {}))))
 
     def test_pending_overlap_allows_only_provisional_positive_and_preserves_nonpending_gaps(self):
         native = subscription()

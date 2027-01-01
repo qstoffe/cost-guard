@@ -100,7 +100,7 @@ class WebHost:
         self.live = LiveRuntime(live_factory, self.events.publish, self.runtime_failed,
               timeline_demand=self.dispatcher.account_timeline_foreground if self.dispatcher and archive is None else None,
                archive=archive,
-              timezone_id=self.history_zone, workday_overrides=lambda: self.account_workdays.current[1]) if live_factory else None
+               timezone_id=self.history_zone, workday_schedule=lambda: self.account_workdays.current[1]) if live_factory else None
         if archive is not None and previous is not None:
             archive.bind_exclusive_runtime(sessions=self.live.catalog.archive.run,
                                            details=self.live.details.snapshots.run)

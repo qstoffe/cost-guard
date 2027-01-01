@@ -128,16 +128,16 @@ def model_quota_comparison(item, comparisons, now_ms):
     return record(id=key, reference=comparison.get("reference"), rows=tuple(rows))
 
 
-def watch_accounts(value, now_ms, offers=None, comparisons=None, *, calendar_name="", overrides=None):
+def watch_accounts(value, now_ms, offers=None, comparisons=None, *, schedule=None):
     if value is None:
         return None
     # Reset display follows the existing Live publication clock, not the last
     # account-history projection. Native observation timestamps remain untouched.
     accounts = []
     for item in value.accounts:
-        if overrides:
+        if schedule is not None:
             periods = tuple(replace(period, pace=customize_workday_pace(
-                period.pace, period.quota, calendar_name, overrides)) if period.pace is not None
+                period.pace, period.quota, schedule)) if period.pace is not None
                 and period.quota.label.casefold() in {"month", "monthly"}
                 else period for period in item.quota_periods)
             item = replace(item, quota_periods=periods)
@@ -147,8 +147,7 @@ def watch_accounts(value, now_ms, offers=None, comparisons=None, *, calendar_nam
     return record(now_ms=now_ms, accounts=tuple(accounts))
 
 
-def project_live(value, timezone_id="UTC", ccost_display_unit="credits", *,
-                 calendar_name="", workday_overrides=None):
+def project_live(value, timezone_id="UTC", ccost_display_unit="credits", *, schedule=None):
     rows = []
     for row in value.rows:
         tool = row.tool
@@ -207,7 +206,7 @@ def project_live(value, timezone_id="UTC", ccost_display_unit="credits", *,
         daily_state=value.daily_state,
         today_pending=value.today_pending,
          accounts=watch_accounts(value.quota, value.now_ms, value.quota_capacity_offers, value.model_quota_comparisons,
-             calendar_name=calendar_name, overrides=workday_overrides),
+             schedule=schedule),
         quota_stale=value.quota_stale,
         quota_recovering_count=len(value.quota_recovering_accounts),
         recent_model_notice=value.recent_model_notice,
