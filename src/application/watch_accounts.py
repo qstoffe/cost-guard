@@ -75,7 +75,11 @@ def watch_account(item, offers=None, *, now_ms=None):
             provider_id=native.ref.provider_id, availability=native.availability, last_known=native.quota_last_known,
             offer=offers.get(quota_capacity_key(native, quota)) if offers else None)
     allowed = {"observation", "ccost_scopes", "ccost_account_unknown"}
+    chatgpt_sign_in = (native.ref.provider_id == "openai"
+                       and native.observations.get("parser_reason") == "unsupported_auth_method"
+                       and native.observations.get("credential_category") == "token-sharing")
     return record(**{name: value for name, value in base.fields if name in allowed},
+        **({"quota_hint": "chatgpt_sign_in"} if chatgpt_sign_in else {}),
         primary=projected(primary), secondary=tuple(projected(quota) for quota in native.quotas if quota is not primary),
         **({"blocking_quota": True} if primary is not ordinary else {}),
         today_estimated="today" in item.ccost_estimated_scopes,
