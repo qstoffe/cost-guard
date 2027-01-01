@@ -51,16 +51,24 @@ module.exports=async({evaluate,until,command,sessionId,open,close,checks})=>{
   await evaluate('liveValue=dashboardOriginal;show(current);miniWatch.button.focus()');
   assert.equal(await evaluate(`document.activeElement===miniWatch.button&&getComputedStyle(miniWatch.button).outlineStyle!=='none'`),true);
   // Real browser-owned touch activation, not shared OS input or a fake PiP window.
-  const point=await evaluate(`(()=>{const r=miniWatch.button.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+  await command('Emulation.setTouchEmulationEnabled',{enabled:true},sessionId);
+  await evaluate(`miniWatch.button.scrollIntoView({block:'center'})`);
+  const point=await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>{
+    const r=miniWatch.button.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+    resolve(miniWatch.button.contains(document.elementFromPoint(x,y))?{x,y}:null);
+  }))`);
+  assert.ok(point,'Mini Watch toggle must receive the touch');
   for(const type of ['touchStart','touchEnd'])await command('Input.dispatchTouchEvent',
     {type,touchPoints:type==='touchStart'?[{...point,id:1,radiusX:1,radiusY:1,force:1}]:[]},sessionId);
   await until(`!!miniWatch.view&&miniWatch.button.getAttribute('aria-pressed')==='true'`);
-  const miniStyle=await evaluate(`(()=>{
-    const bar=miniWatch.view.accounts.querySelector('progress'),style=miniWatch.window.getComputedStyle(bar);
-    return {height:style.height,margin:style.marginLeft,band:!!miniWatch.view.doc.querySelector('.watch-daily-band')};
-  })()`);
-  assert.ok(parseFloat(miniStyle.height)>parseFloat(await evaluate(`getComputedStyle(current.watch.accounts.querySelector('progress')).height`)));
-  assert.equal(miniStyle.margin,'0px');assert.equal(miniStyle.band,false);
+  await command('Emulation.setTouchEmulationEnabled',{enabled:false},sessionId);
+  const tracks=await evaluate(`[current.watch.accounts,miniWatch.view.accounts].map(accounts=>{
+    const doc=accounts.ownerDocument,style=doc.defaultView.getComputedStyle(accounts.querySelector('.mini-track'));
+    const rem=parseFloat(doc.defaultView.getComputedStyle(doc.documentElement).fontSize);
+    return {height:parseFloat(style.height)/rem,margin:style.marginLeft,band:!!doc.querySelector('.watch-daily-band')};
+  })`);
+  for(const track of tracks) assert.ok(Math.abs(track.height-.65)<.01,JSON.stringify(track));
+  assert.equal(tracks[1].margin,'0px');assert.equal(tracks[1].band,false);
   await close();
   await open();
   assert.equal(await evaluate(`current.watch.accounts.textContent===miniWatch.view.accounts.textContent`),true,
