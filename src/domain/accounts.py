@@ -56,6 +56,8 @@ class QuotaComponent:
     reference_ccost_capacity: Decimal | None = None
     # Adapter proof of a shared native percentage meter, not a balance conversion.
     shared_usage_percent: bool = False
+    # Independent provider buckets can each have short and long windows.
+    quota_bucket: str = ""
 
     def __post_init__(self) -> None:
         if self.remaining_fraction is not None and not (0 <= self.remaining_fraction <= 1):

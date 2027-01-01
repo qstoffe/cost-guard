@@ -141,7 +141,7 @@ def watch_accounts(value, now_ms, offers=None, comparisons=None, *, schedule=Non
                 and period.quota.label.casefold() in {"month", "monthly"}
                 else period for period in item.quota_periods)
             item = replace(item, quota_periods=periods)
-        projected = watch_account(item, offers)
+        projected = watch_account(item, offers, now_ms=now_ms)
         detail = model_quota_comparison(item, comparisons, now_ms) if comparisons else None
         accounts.append(projected if detail is None else ObjectValue(projected.fields + (("model_quota", detail),)))
     return record(now_ms=now_ms, accounts=tuple(accounts))

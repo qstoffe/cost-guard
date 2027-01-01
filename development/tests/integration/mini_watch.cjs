@@ -221,19 +221,32 @@ function setup() {
    assert.equal(owner.document.head.children.length, 0, 'Mini never changes the owning tab head');
   assert.equal(view.accounts.children.length, 6);
   assert.match(view.accounts.textContent, /GitHub Copilot Pro · 8.4% used \(2088\)/);
-  assert.match(view.accounts.textContent, /Primary temporarily missing · Usage unavailable \(\?\)/);
+  assert.match(view.accounts.textContent, /Primary temporarily missing · Weekly · 100% used \(840\)/);
   assert.match(view.accounts.textContent, /OpenAI Pro Lite · 42% used \(\?\)/);
-  assert.ok(!/Reset|Weekly|Today|Provisional/.test(view.accounts.textContent));
+  assert.ok(!/Reset|Today|Provisional/.test(view.accounts.textContent));
+  const blockedLine = view.accounts.children[1];
+  assert.match(blockedLine.textContent, /Weekly · 100% used \(840\)/);
+  assert.equal(Number(blockedLine.children[1].value), 1);
+  const failedRefresh = structuredClone(input), failedAccount = failedRefresh.view.accounts.accounts[1];
+  failedAccount.observation.availability = 'error';
+  delete failedAccount.blocking_quota;
+  failedAccount.primary = failedAccount.secondary[0];
+  failedAccount.secondary = [];
+  controller.update(failedRefresh);
+  assert.doesNotMatch(blockedLine.textContent, /Weekly/);
   const retained = view.accounts.children[0]; controller.update(input);
   assert.equal(view.accounts.children[0], retained, 'independent keyed DOM survives refresh');
   const beforeSwitch = JSON.stringify(input), retainedBar = retained.children[1];
   vm.runInContext('ReportView.setQuotaMode("remaining")', context); controller.settings();
   assert.match(retained.textContent, /91.6% remaining \(22912\)/);
+  assert.match(blockedLine.textContent, /Weekly · 0% remaining/);
+  assert.equal(Number(blockedLine.children[1].value), 0);
   assert.equal(retainedBar.value, '0.91648'); assert.match(retainedBar.attributes['aria-label'], /remaining/);
   for (const [index, line] of [...view.accounts.children].entries()) {
     const primary = input.view.accounts.accounts[index].primary;
     const capacity = primary.quota.display.capacity_amount;
-     const summary = `Capacity: ${capacity === '?' ? 'N/A' : capacity}\nNext reset: ${primary.display.mini_reset}`;
+     const window = [1,2,4].includes(index) ? ' · Weekly' : '';
+     const summary = `Capacity: ${capacity === '?' ? 'N/A' : capacity}\nNext reset: ${primary.display.mini_reset}${window}`;
      assert.equal(line.helpText.split('\n\n')[0], summary);
      if (!primary.quota.ccost_pace) assert.equal(line.helpText, summary);
     assert.doesNotMatch(line.helpText, /Unrounded|Guesstimate|estimate|Observed same-window|Provider-reported fraction|÷/);
@@ -487,7 +500,8 @@ function setup() {
   // Copilot is already reconciled by acquisition/Watch, including expiry.
   // Exercise Mini's client-side retention on a still-client-managed account.
   const retainedIndex = value.view.accounts.accounts.findIndex(item =>
-    item.observation.provider_id !== 'github-copilot' && item.primary.used_fraction != null && !item.primary.restricted);
+    item.observation.provider_id !== 'github-copilot' && !item.blocking_quota &&
+    item.primary.used_fraction != null && !item.primary.restricted);
   assert.notEqual(retainedIndex,-1);
   const before = lane.observations.view.accounts.accounts[retainedIndex];
   value.view = {...value.view,daily_state:'retrying',accounts:{...value.view.accounts,accounts:value.view.accounts.accounts.map((item,index)=>

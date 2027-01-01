@@ -103,7 +103,7 @@ def _window(row: Mapping, *, weekly: bool, now_ms: int, bucket: str):
     component = QuotaComponent((bucket + " " if bucket else "") + label, "rolling",
         used=used, remaining=remaining, limit=total if total is not None and total > 0 else None,
         remaining_fraction=fraction, unit="plan units" if total is not None and total > 0 else None,
-        reset_at_ms=reset, duration_seconds=seconds, unlimited=unlimited,
+        reset_at_ms=reset, duration_seconds=seconds, unlimited=unlimited, quota_bucket=row["model_name"],
         status=AccountUsageStatus.BLOCKED if blocked else AccountUsageStatus.UNKNOWN)
     return component, malformed
 

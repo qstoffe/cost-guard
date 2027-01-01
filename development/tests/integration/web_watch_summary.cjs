@@ -62,6 +62,7 @@ assert.equal(watch.accounts.textContent,context.compact.root.textContent);
 assert.deepEqual(watch.accounts.children.map(line=>line.helpText),context.compact.root.children.map(line=>line.helpText));
 const monthly=structuredClone(input.view.accounts.accounts[0]);
 const capacitySample=structuredClone(input.view.accounts.accounts[1]);
+assert.match(watch.accounts.children[1].textContent,/Weekly · 100% used \(840\)/);
 for(const fixture of input.quota_cases||[]) {
   input.view.accounts.accounts=[{...monthly,primary:fixture.value,secondary:[],
     observation:{...monthly.observation,id:'case-'+fixture.name}}];
@@ -123,6 +124,14 @@ assert.match(account.textContent,/Reset in 15m/);
 vm.runInContext('ReportView.setQuotaMode("remaining");ReportView.setUnit("usd",accountsPage.root)',context);
 assert.match(label.textContent,/remaining.*\$/);
 vm.runInContext('ReportView.setQuotaMode("used");ReportView.setUnit("credits",accountsPage.root)',context);
+context.shared.accounts.accounts=[capacitySample];
+page.update(context.shared);
+assert.equal(page.grid.children[0].children[2].textContent,'Weekly · 100% used (840)');
+const failed={...capacitySample,blocking_quota:false,primary:capacitySample.secondary[0],secondary:[],
+  observation:{...capacitySample.observation,availability:'error'}};
+context.shared.accounts.accounts=[failed];
+page.update(context.shared);
+assert.equal(page.grid.children[0].children[2].textContent,'5-hour · 25% used (420)');
 require('../fixtures/account_links.cjs')(vm,context,monthly);
 require('../fixtures/account_model_comparison.cjs')(vm,context,monthly,capacitySample,helpText);
 require('../fixtures/account_today.cjs')(vm,context,monthly,helpText);

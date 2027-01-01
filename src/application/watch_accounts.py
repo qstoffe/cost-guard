@@ -8,11 +8,15 @@ from .projection import account, comparison, fields, quota_record
 from .quota_capacity import quota_capacity_key
 
 
+def _used_fraction(quota):
+    return quota_usage(used=quota.used, limit=quota.limit, remaining=quota.remaining,
+                       remaining_fraction=quota.remaining_fraction, unlimited=quota.unlimited)[0]
+
+
 def watch_quota(quota, period=None, *, estimated=False, note="", provider_id="", availability="available",
                 offer=None, last_known=False):
     period = period if period is not None and period.quota is quota else None
-    fraction, _used, _money = quota_usage(**{key: getattr(quota, key) for key in
-        ("used", "limit", "remaining", "remaining_fraction", "unlimited", "remaining_money", "limit_money")})
+    fraction = _used_fraction(quota)
     percent = "—" if fraction is None else ("<100%" if fraction < 1 and fraction * 100 >= Decimal("99.95")
         else f"{fraction * 100:.1f}".removesuffix(".0") + "%")
     projected = quota_record(quota, period.cost if period is not None else None,
@@ -41,9 +45,28 @@ def primary_quota(native):
     return next(iter(account_quotas), QuotaComponent("Primary quota"))
 
 
-def watch_account(item, offers=None):
+def _live_quota(native, ordinary, now_ms):
+    """Keep adapter order when several longer windows block the same allowance."""
+    if native.availability not in {"available", "partial"}:
+        return ordinary
+    for quota in native.quotas:
+        if (quota is ordinary or quota.scope != "account" or quota.model_id is not None
+                or quota.quota_bucket != ordinary.quota_bucket or quota.window_active is False):
+            continue
+        if (quota.duration_seconds and ordinary.duration_seconds
+                and quota.duration_seconds <= ordinary.duration_seconds):
+            continue
+        if quota.reset_at_ms is not None and quota.reset_at_ms <= now_ms:
+            continue
+        if _used_fraction(quota) == 1:
+            return quota
+    return ordinary
+
+
+def watch_account(item, offers=None, *, now_ms=None):
     native = item.account
-    primary = primary_quota(native)
+    ordinary = primary_quota(native)
+    primary = _live_quota(native, ordinary, native.fetched_at_ms if now_ms is None else now_ms)
     base = account(item)
     def projected(quota):
         period = next((period for period in item.quota_periods if period.quota is quota), None)
@@ -54,5 +77,6 @@ def watch_account(item, offers=None):
     allowed = {"observation", "ccost_scopes", "ccost_account_unknown"}
     return record(**{name: value for name, value in base.fields if name in allowed},
         primary=projected(primary), secondary=tuple(projected(quota) for quota in native.quotas if quota is not primary),
+        **({"blocking_quota": True} if primary is not ordinary else {}),
         today_estimated="today" in item.ccost_estimated_scopes,
         today_note=next((note for note in item.ccost_notes if note.startswith("CCost today:")), ""))

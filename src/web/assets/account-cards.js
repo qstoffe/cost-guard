@@ -184,7 +184,8 @@ const AccountCards = (() => {
       const quiet = (this.verified || [value.primary, ...value.secondary].some(q =>
         q.used_fraction != null || q.quota.unlimited)) && !this.partialObservation;
       const lines = warnings(value, quiet);
-      if (!projectedQuota && !usable && this.value && ![value.primary, ...value.secondary].some(q => q.restricted || q.exhausted)) {
+      if (!projectedQuota && !usable && this.value && !this.value.blocking_quota && !value.blocking_quota &&
+          ![value.primary, ...value.secondary].some(q => q.restricted || q.exhausted)) {
         // Retain native figures only: independently published accounting (including
         // midnight/unknown Today) must not freeze with a failed quota observation.
         const observed = q => ({...q, quota:{...q.quota, ccost_pace:null}});
@@ -371,9 +372,9 @@ const AccountCards = (() => {
       this.content.append(scroll);
     }
   }
-  function compactQuotaHelp(primary) {
+  function compactQuotaHelp(primary, windowLabel) {
     const capacity = display(primary.quota, 'capacity_amount');
-    const summary = `Capacity: ${capacity === '?' ? 'N/A' : capacity}\nNext reset: ${display(primary, 'mini_reset')}`;
+    const summary = `Capacity: ${capacity === '?' ? 'N/A' : capacity}\nNext reset: ${display(primary, 'mini_reset')}${windowLabel}`;
     const pace = primary.quota.ccost_pace;
     if (!pace) return summary;
     const lines = [];
@@ -418,10 +419,11 @@ const AccountCards = (() => {
         ReportView.bind(line, () => {
           const quota = ReportView.quotaView(primary.quota, primary);
           const used = primary.quota.unlimited ? 'Unlimited' : quota.percent === '—' ? 'Usage unavailable' : quota.percent + ' ' + quota.mode;
-          line.helpText = compactQuotaHelp(primary);
+          const windowLabel = item.blocking_quota ? ' · ' + ReportView.quotaLabel(primary.quota) : '';
+          line.helpText = compactQuotaHelp(primary, windowLabel);
           if (primary.quota.last_known)
             line.helpText += '\nShowing the last known quota.';
-          text(line.children[0].children[0], `${obs.label} · ${used} (${display(primary.quota, 'ccost_' + quota.mode)})${warning}`);
+          text(line.children[0].children[0], `${obs.label}${windowLabel} · ${used} (${display(primary.quota, 'ccost_' + quota.mode)})${warning}`);
           ContextHelp.refresh(line);
           line.className = quota.exhausted && quota.mode === 'remaining' ? 'mini-exhausted' : primary.restricted ? 'mini-warning' : '';
           const bar = line.children[1]; bar.hidden = primary.quota.unlimited || primary.used_fraction == null;

@@ -103,7 +103,8 @@ const MiniWatch = (() => {
         const usable = (projectedQuota || !view.quota_stale) && ['available', 'partial'].includes(obs.availability);
         if (usable) this.observed('quota:' + key, obs.observed_at_ms, now);
         const old = oldAccounts.get(key);
-        return projectedQuota || usable || item.primary.restricted || item.primary.exhausted || !old ? item :
+        if (projectedQuota || usable || !old || old.blocking_quota || item.blocking_quota) return item;
+        return item.primary.restricted || item.primary.exhausted ? item :
           {...old, observation: {...obs, observed_at_ms: old.observation.observed_at_ms}};
       });
       const activeKeys = new Set((view.accounts?.accounts || previous?.accounts?.accounts || []).map(item =>
