@@ -114,11 +114,6 @@ const AccountCards = (() => {
     });
     if (value().restricted) parent.append(el('p', () => ReportView.quotaLabel(value().quota) + ' · Provider restriction reported', 'warning'));
   }
-  function warnings(item, quiet) {
-    const obs = item.observation;
-    return [[obs.status === 'blocked' && ![item.primary, ...item.secondary].some(q => q.exhausted || q.restricted) ?
-      'Provider restriction reported' : '', 'warning']].filter(([text]) => text);
-  }
   class Subscription {
     constructor(showDetails) {
       this.root = el('section', undefined, 'account-card account-subscription watch-subscription');
@@ -181,17 +176,20 @@ const AccountCards = (() => {
         this.partialObservation = obs.availability === 'partial' && !stale;
       const usable = !stale && (obs.availability === 'available' || this.partialObservation);
       this.capacityCurrent = usable;
-      const quiet = (this.verified || [value.primary, ...value.secondary].some(q =>
-        q.used_fraction != null || q.quota.unlimited)) && !this.partialObservation;
-      const lines = warnings(value, quiet);
-      if (!projectedQuota && !usable && this.value && !this.value.blocking_quota && !value.blocking_quota &&
+      const chatgptSignIn = value.quota_hint === 'chatgpt_sign_in';
+      const lines = [];
+      if (chatgptSignIn)
+        lines.push('Cost Guard can’t read your Codex quota with “Sign in with ChatGPT”. To see your quota, try “Codex browser” under Settings → Providers → OpenAI in OpenCode.');
+      if (obs.status === 'blocked' && ![value.primary, ...value.secondary].some(q => q.exhausted || q.restricted))
+        lines.push('Provider restriction reported');
+      if (!chatgptSignIn && !projectedQuota && !usable && this.value && !this.value.blocking_quota && !value.blocking_quota &&
           ![value.primary, ...value.secondary].some(q => q.restricted || q.exhausted)) {
         // Retain native figures only: independently published accounting (including
         // midnight/unknown Today) must not freeze with a failed quota observation.
         const observed = q => ({...q, quota:{...q.quota, ccost_pace:null}});
         value = {...value, primary:observed(this.value.primary), secondary:this.value.secondary.map(observed)};
       }
-      if (usable) { this.lastObserved = obs.observed_at_ms; if (obs.availability === 'available') this.verified = true; }
+      if (usable) this.lastObserved = obs.observed_at_ms;
       const signature = JSON.stringify([value, lines, usable]);
       if (signature === this.signature) return;
       this.value = value;
@@ -203,7 +201,7 @@ const AccountCards = (() => {
       if (shape !== this.shape) { this.draw(); this.shape = shape; }
       const warningSignature = JSON.stringify(lines);
       if (warningSignature !== this.warningSignature) {
-        this.warningLines.replaceChildren(...lines.map(([text, role]) => el('p', text, role)));
+        this.warningLines.replaceChildren(...lines.map(text => el('p', text, 'warning')));
         if (lines.length) this.lower.append(this.warningLines);
         else this.warningLines.remove();
         if (this.lower.children.length) this.root.append(this.lower);
