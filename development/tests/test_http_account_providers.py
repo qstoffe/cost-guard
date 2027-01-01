@@ -19,6 +19,7 @@ from src.accounts.http_transport import AccountHttpResponse
 from src.accounts.minimax import MiniMaxAccountProvider, GLOBAL_ENDPOINT, CN_ENDPOINT, normalize_minimax_account
 from src.accounts.simple_http import DEEPSEEK, OPENROUTER, SIMPLE_HTTP_PROVIDERS, SimpleHttpAccountProvider
 from src.accounts.simple_http_mapping import normalize_simple_account
+from src.application.watch_accounts import watch_account
 from src.bootstrap import _account_providers
 from src.config import ConfigError, read_jsonc, validate_configuration
 from src.domain import AccountRef, AccountSnapshot, AccountUsageStatus
@@ -200,6 +201,15 @@ class MiniMaxTests(unittest.TestCase):
         self.assertEqual(4, len(distinct.quotas))
         self.assertEqual(D(200), distinct.quotas[2].limit)
         self.assertIsNone(distinct.quotas[2].model_id)
+
+    def test_only_the_same_minimax_bucket_can_block_the_general_window(self):
+        for name in ('video', 'MiniMax-M*'):
+            other = bucket(name, current_weekly_usage_count=0)
+            for remaining, expected in ((108, '5h'), (0, 'Week')):
+                general = bucket(current_weekly_usage_count=remaining)
+                account = normalize_minimax_account(BASE, minimax(general, other))
+                live = watch_account(AccountProjection(account, 'MiniMax'), now_ms=NOW).to_json()
+                self.assertEqual(expected, live['primary']['quota']['label'])
 
     def test_only_explicit_native_status_proves_unlimited_no_entitlement_variant(self):
         no_plan = bucket(current_interval_total_count=0, current_interval_usage_count=0,

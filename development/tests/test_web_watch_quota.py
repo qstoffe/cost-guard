@@ -25,6 +25,40 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class WebWatchQuotaTests(unittest.TestCase):
+    def test_live_blocker_follows_current_window_and_publication_clock(self):
+        frame = summary_watch()
+        item = frame.quota.accounts[1]
+        five, week = item.account.quotas
+        five = replace(five, remaining_fraction=D(1))
+        model = replace(week, label='Sonnet weekly', scope='model')
+        month = replace(week, label='Monthly', duration_seconds=2592000,
+                        reset_at_ms=week.reset_at_ms + 1000)
+
+        def publish(short, longer, *extra, now=frame.now_ms, availability='available'):
+            native = replace(item.account, quotas=(short, longer, model, *extra), availability=availability)
+            periods = tuple(replace(p, quota=q) for p, q in zip(item.quota_periods, (short, longer)))
+            row = replace(item, account=native, quota_periods=periods)
+            live = replace(frame, now_ms=now, quota=replace(frame.quota, accounts=(row,)))
+            return project_live(live).to_json()['accounts']['accounts'][0]
+
+        near = replace(week, used=D('99.999'), remaining_fraction=D('.00001'), status='available')
+        self.assertEqual('5-hour', publish(five, near)['primary']['quota']['label'])
+        blocked = publish(five, week)
+        primary = blocked['primary']
+        self.assertEqual(('Weekly', week.reset_at_ms, '840'),
+                         (primary['quota']['label'], primary['quota']['reset_at_ms'], primary['cost']['known_ccost']))
+        for mode, percent, fraction in [('used', '100%', '1'), ('remaining', '0%', '0')]:
+            shown = primary['quota']['quota_display'][mode]
+            self.assertEqual((percent, fraction), (shown['percent'], shown['fraction']))
+        self.assertEqual([('5-hour', '0%'), ('Sonnet weekly', '100%')],
+                         [(q['quota']['label'], q['used_percent']) for q in blocked['secondary']])
+        reset = replace(five, reset_at_ms=week.reset_at_ms + 5000, remaining_fraction=D('.8'))
+        self.assertEqual('Weekly', publish(reset, week, now=five.reset_at_ms)['primary']['quota']['label'])
+        self.assertEqual('Monthly', publish(reset, week, month, now=week.reset_at_ms)['primary']['quota']['label'])
+        for live in (publish(reset, week, now=week.reset_at_ms), publish(reset, near),
+                     publish(reset, week, availability='stale')):
+            self.assertEqual(('5-hour', '20%'), (live['primary']['quota']['label'], live['primary']['used_percent']))
+
     def test_read_only_native_probe_oracle_handles_missing_slots_and_detects_local_used(self):
         accounts = project_live(authoritative_allowances(summary_watch())).to_json()['accounts']
         accounts['accounts'].extend(project_live(summary_watch()).to_json()['accounts']['accounts'][1:])
