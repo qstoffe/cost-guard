@@ -132,6 +132,24 @@ const failed={...capacitySample,blocking_quota:false,primary:capacitySample.seco
 context.shared.accounts.accounts=[failed];
 page.update(context.shared);
 assert.equal(page.grid.children[0].children[2].textContent,'5-hour · 25% used (420)');
+// Refresh the same two Accounts cards through a sign-in change and an unrelated failure.
+const readable = ['first','second'].map(id => ({...monthly, secondary:[], blocking_quota:false,
+  observation:{...monthly.observation, provider_id:'openai', id, availability:'available'}}));
+const publish = accounts => page.update({...context.shared, accounts:{accounts}});
+publish(readable);
+const [affected, peer] = page.grid.children;
+const missing = input.quota_cases.find(row => row.name === 'unknown used').value;
+publish(readable.map((item,index) => ({...item, primary:missing,
+  observation:{...item.observation, availability:'unavailable'},
+  quota_hint:index === 0 ? 'chatgpt_sign_in' : undefined})));
+assert.match(affected.textContent,/can’t read your Codex quota with “Sign in with ChatGPT”/);
+assert.match(affected.textContent,/try “Codex browser” under Settings → Providers → OpenAI in OpenCode/);
+assert.doesNotMatch(affected.textContent,/legacy|8\.4%/);
+assert.match(peer.textContent,/8\.4% used/);
+assert.doesNotMatch(peer.textContent,/ChatGPT|Codex browser/);
+publish(readable);
+assert.doesNotMatch(affected.textContent,/ChatGPT|Codex browser/);
+assert.match(affected.textContent,/8\.4% used/);
 require('../fixtures/account_links.cjs')(vm,context,monthly);
 require('../fixtures/account_model_comparison.cjs')(vm,context,monthly,capacitySample,helpText);
 require('../fixtures/account_today.cjs')(vm,context,monthly,helpText);

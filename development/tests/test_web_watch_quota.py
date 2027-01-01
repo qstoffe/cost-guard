@@ -280,6 +280,23 @@ class WebWatchQuotaTests(unittest.TestCase):
                 cwd=ROOT, input=json.dumps(payload), text=True, capture_output=True, timeout=15)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def test_live_quota_hint_requires_confirmed_openai_sign_in_cause(self):
+        base = summary_watch().quota.accounts[0]
+        for provider, reason, category, expected in (
+            ('openai', 'unsupported_auth_method', 'token-sharing', 'chatgpt_sign_in'),
+            ('openai', 'unsupported_auth_method', 'unknown', None),
+            ('openai', 'credential_expired', 'token-sharing', None),
+            ('openai', 'transport_failure', 'token-sharing', None),
+            ('github-copilot', 'unsupported_auth_method', 'token-sharing', None),
+        ):
+            with self.subTest(provider=provider, reason=reason, category=category):
+                native = replace(base.account, ref=replace(base.account.ref, provider_id=provider),
+                    availability='unavailable', quotas=(), observations={'parser_reason': reason,
+                        'credential_category': category, 'user_action': 'PRIVATE diagnostic'})
+                card = watch_account(replace(base, account=native)).to_json()
+                self.assertEqual(expected, card.get('quota_hint'))
+                self.assertNotRegex(json.dumps(card), 'PRIVATE|credential_category|token-sharing|user_action')
+
     def test_overlapping_windows_same_label_remain_identity_scoped_and_stale(self):
         base = summary_watch().quota.accounts[0]
         primary = QuotaComponent('Weekly', used=D(20), limit=D(100), primary=True, reset_at_ms=1000)
